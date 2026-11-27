@@ -30,8 +30,9 @@ type CreateChallengeRequest struct {
 	// Multi-container support.
 	Containers     []state.ContainerSpec `json:"containers"`
 	// Single-container overrides.
-	Resources      *state.Resources      `json:"resources,omitempty"`
-	ReadinessProbe *state.ReadinessProbe `json:"readiness_probe,omitempty"`
+	Resources       *state.Resources      `json:"resources,omitempty"`
+	ReadinessProbe  *state.ReadinessProbe `json:"readiness_probe,omitempty"`
+	InternetAllowed bool                  `json:"internet_allowed,omitempty"`
 }
 
 // ChallengeResponse is the unified response wrapper for challenge creation.
@@ -298,13 +299,14 @@ func (h *challengeHandler) Create(c *gin.Context) {
 		}
 
 		ch = state.Challenge{
-			ID:         challengeID,
-			Name:       req.Name,
-			Containers: parsed.Containers,
-			TTLMinutes: req.TTLMinutes,
-			Ports:      parsed.AllPorts,
-			CreatedAt:  time.Now().UTC(),
-			UpdatedAt:  time.Now().UTC(),
+			ID:              challengeID,
+			Name:            req.Name,
+			Containers:      parsed.Containers,
+			TTLMinutes:      req.TTLMinutes,
+			Ports:           parsed.AllPorts,
+			InternetAllowed: req.InternetAllowed,
+			CreatedAt:       time.Now().UTC(),
+			UpdatedAt:       time.Now().UTC(),
 		}
 		log.Printf("challenge %s registered with %d containers", challengeID, len(parsed.Containers))
 
@@ -394,17 +396,18 @@ func (h *challengeHandler) Create(c *gin.Context) {
 			req.Ports = result.Ports
 		}
 		ch = state.Challenge{
-			ID:             challengeID,
-			Name:           req.Name,
-			Image:          result.Image,
-			DockerfilePath: req.DockerfilePath,
-			TTLMinutes:     req.TTLMinutes,
-			Ports:          req.Ports,
-			Tag:            result.Tag,
-			Resources:      req.Resources,
-			ReadinessProbe: req.ReadinessProbe,
-			CreatedAt:      time.Now().UTC(),
-			UpdatedAt:      time.Now().UTC(),
+			ID:              challengeID,
+			Name:            req.Name,
+			Image:           result.Image,
+			DockerfilePath:  req.DockerfilePath,
+			TTLMinutes:      req.TTLMinutes,
+			Ports:           req.Ports,
+			Tag:             result.Tag,
+			Resources:       req.Resources,
+			ReadinessProbe:  req.ReadinessProbe,
+			InternetAllowed: req.InternetAllowed,
+			CreatedAt:       time.Now().UTC(),
+			UpdatedAt:       time.Now().UTC(),
 		}
 		log.Printf("challenge %s registered: image=%s duration=%s", challengeID, result.Image, result.Duration)
 

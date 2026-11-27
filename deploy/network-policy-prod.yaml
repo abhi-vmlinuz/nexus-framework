@@ -87,3 +87,22 @@ spec:
     - {}
   policyTypes:
     - Egress
+---
+# Challenges default-deny egress; only challenges registered with
+# internet_allowed=true get nexus-internet=true and outbound access (D6/D-026).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: nexus-challenge-internet
+  namespace: nexus-challenges
+  labels:
+    managed-by: nexus
+spec:
+  podSelector:
+    matchLabels:
+      app: nexus-challenge
+      nexus-internet: "true"
+  egress:
+    - {}
+  policyTypes:
+    - Egress

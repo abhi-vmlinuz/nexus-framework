@@ -113,6 +113,7 @@ type SpawnRequest struct {
 	ReadinessProbe   *ReadinessProbe
 	TTLMinutes       int
 	ImagePullSecrets []string
+	InternetAllowed  bool
 	// Role is "challenge" or "env". Empty means "challenge".
 	Role string
 	// KeepAlive, when true, adds a keep-alive command to the pod so it does not
@@ -500,6 +501,10 @@ func (c *Client) SpawnPod(req SpawnRequest) (*PodInfo, error) {
 			Containers:    podContainers,
 			Volumes:       podVolumes,
 		},
+	}
+
+	if req.InternetAllowed {
+		pod.Labels["nexus-internet"] = "true"
 	}
 
 	// Mount volumes into every container, including multi-container challenges.

@@ -74,10 +74,11 @@ type Challenge struct {
 	// Multi-container fields.
 	Containers []ContainerSpec `json:"containers,omitempty"`
 	// Common fields.
-	TTLMinutes int       `json:"ttl_minutes"`
-	Ports      []int     `json:"ports"`
-	CreatedAt  time.Time `json:"created_at"`
-	UpdatedAt  time.Time `json:"updated_at"`
+	TTLMinutes      int       `json:"ttl_minutes"`
+	Ports           []int     `json:"ports"`
+	InternetAllowed bool      `json:"internet_allowed,omitempty"`
+	CreatedAt       time.Time `json:"created_at"`
+	UpdatedAt       time.Time `json:"updated_at"`
 }
 
 // IsMultiContainer returns true when the challenge has multiple containers.

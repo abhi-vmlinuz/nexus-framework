@@ -91,11 +91,12 @@ func (h *sessionHandler) Create(c *gin.Context) {
 
 	// Build the spawn request, branching on challenge type.
 	spawnReq := k8s.SpawnRequest{
-		SessionID:   sessionID,
-		ChallengeID: req.ChallengeID,
-		UserID:      req.UserID,
-		TTLMinutes:  ch.TTLMinutes,
-		Role:        role,
+		SessionID:       sessionID,
+		ChallengeID:     req.ChallengeID,
+		UserID:          req.UserID,
+		TTLMinutes:      ch.TTLMinutes,
+		Role:            role,
+		InternetAllowed: ch.InternetAllowed,
 	}
 	if h.d.Cfg.Registry.AuthType != "none" {
 		spawnReq.ImagePullSecrets = []string{"nexus-pull-secret"}
