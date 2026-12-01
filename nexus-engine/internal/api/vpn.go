@@ -22,10 +22,9 @@ import (
 type vpnHandler struct {
 	d Deps
 
-	// serverPubKey is read once from "wg show wg0 public-key" and cached.
-	serverPubKeyOnce sync.Once
-	serverPubKey     string
-	serverPubKeyErr  error
+	// serverPubKey is cached once wg show wg0 public-key succeeds.
+	serverPubKeyMu sync.Mutex
+	serverPubKey   string
 }
 
 func newVPNHandler(d Deps) *vpnHandler { return &vpnHandler{d: d} }
@@ -220,6 +219,7 @@ func (h *vpnHandler) returnConfFile(c *gin.Context, cfg *state.VPNConfig) {
 	conf := fmt.Sprintf(`[Interface]
 PrivateKey = %s
 Address = %s/32
+MTU = 1380
 
 [Peer]
 PublicKey = %s
@@ -233,17 +233,23 @@ PersistentKeepalive = 25
 	c.String(http.StatusOK, conf)
 }
 
-// getServerPubKey reads the WireGuard server public key once and caches it.
+// getServerPubKey reads the WireGuard server public key and caches it once read succeeds.
 func (h *vpnHandler) getServerPubKey() (string, error) {
-	h.serverPubKeyOnce.Do(func() {
-		out, err := exec.Command("wg", "show", "wg0", "public-key").Output()
-		if err != nil {
-			h.serverPubKeyErr = fmt.Errorf("wg show wg0 public-key: %w", err)
-			return
-		}
-		h.serverPubKey = strings.TrimSpace(string(out))
-	})
-	return h.serverPubKey, h.serverPubKeyErr
+	h.serverPubKeyMu.Lock()
+	defer h.serverPubKeyMu.Unlock()
+	if h.serverPubKey != "" {
+		return h.serverPubKey, nil
+	}
+	out, err := exec.Command("wg", "show", "wg0", "public-key").Output()
+	if err != nil {
+		return "", fmt.Errorf("wg show wg0 public-key: %w", err)
+	}
+	key := strings.TrimSpace(string(out))
+	if key == "" {
+		return "", fmt.Errorf("wg show wg0 public-key returned empty key")
+	}
+	h.serverPubKey = key
+	return h.serverPubKey, nil
 }
 
 // generateWireGuardKeypair runs wg genkey and derives the public key.
