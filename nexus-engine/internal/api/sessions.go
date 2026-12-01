@@ -272,6 +272,13 @@ func validArtifactID(id string) bool {
 
 // checkSessionLimits enforces the cluster-wide session cap and per-user limit.
 func (h *sessionHandler) checkSessionLimits(c *gin.Context, userID string) bool {
+	if h.d.Cfg.IsSpawnsPaused() {
+		c.JSON(http.StatusServiceUnavailable, gin.H{
+			"error":   "SPAWNS_PAUSED",
+			"message": "new session spawns are paused by operator",
+		})
+		return false
+	}
 	if maxGlobal := h.d.Cfg.GetMaxGlobalSessions(); maxGlobal > 0 {
 		active, err := h.d.Store.ListActiveSessions()
 		if err == nil && len(active) >= maxGlobal {
@@ -512,6 +519,48 @@ func (h *sessionHandler) Get(c *gin.Context) {
 	c.JSON(http.StatusOK, sess)
 }
 
+// terminateSessionRecord revokes network grants, deletes the pod, and marks
+// the session terminated in Redis. Safe to call from both user Delete and admin bulk kills.
+func terminateSessionRecord(d Deps, sess state.Session) {
+	id := sess.ID
+	if d.NodeAgent != nil && sess.PodIP != "" {
+		ctx := context.Background()
+		if err := d.NodeAgent.RevokePodAccess(ctx, sess.UserID, sess.PodIP); err != nil {
+			log.Printf("session %s: RevokePodAccess failed (non-fatal): %v", id, err)
+		}
+		if sess.VpnIP != "" {
+			if err := d.NodeAgent.RevokeUserIsolation(ctx, sess.UserID, sess.VpnIP); err != nil {
+				log.Printf("session %s: RevokeUserIsolation failed (non-fatal): %v", id, err)
+			}
+		}
+		d.Store.DeleteGrant(sess.PodIP)
+	}
+
+	if d.K8s != nil {
+		if err := d.K8s.TerminatePod(id); err != nil {
+			log.Printf("session %s: TerminatePod failed (non-fatal): %v", id, err)
+		}
+	}
+
+	sess.Status = "terminated"
+	d.Store.UpdateSession(sess)
+	sessionType := "challenge"
+	if sess.ChallengeID == "" {
+		sessionType = "env"
+	}
+	metricActiveSessions.WithLabelValues(sessionType).Dec()
+	if d.Telemetry != nil {
+		d.Telemetry.Append(telemetry.Event{Type: string(telemetry.SessionExpired), SessionType: sessionType, UserID: sess.UserID, SessionID: id, ChallengeID: sess.ChallengeID, Status: "terminated"})
+	}
+
+	if _, err := d.Store.TouchDesiredVersion(id, "session_terminate"); err != nil {
+		log.Printf("session %s: touch desired version failed: %v", id, err)
+	}
+	if d.Controller != nil {
+		d.Controller.Touch(id, "session_terminate")
+	}
+}
+
 // Terminate deletes the pod and marks the session terminated.
 func (h *sessionHandler) Terminate(c *gin.Context) {
 	id := c.Param("id")
@@ -521,41 +570,7 @@ func (h *sessionHandler) Terminate(c *gin.Context) {
 		return
 	}
 
-	// Revoke network access.
-	if h.d.NodeAgent != nil && sess.PodIP != "" {
-		ctx := context.Background()
-		if err := h.d.NodeAgent.RevokePodAccess(ctx, sess.UserID, sess.PodIP); err != nil {
-			log.Printf("session %s: RevokePodAccess failed (non-fatal): %v", id, err)
-		}
-		if sess.VpnIP != "" {
-			if err := h.d.NodeAgent.RevokeUserIsolation(ctx, sess.UserID, sess.VpnIP); err != nil {
-				log.Printf("session %s: RevokeUserIsolation failed (non-fatal): %v", id, err)
-			}
-		}
-		h.d.Store.DeleteGrant(sess.PodIP)
-	}
-
-	// Terminate pod.
-	if err := h.d.K8s.TerminatePod(id); err != nil {
-		log.Printf("session %s: TerminatePod failed (non-fatal): %v", id, err)
-	}
-
-	// Update session status.
-	sess.Status = "terminated"
-	h.d.Store.UpdateSession(sess)
-	sessionType := "challenge"
-	if sess.ChallengeID == "" {
-		sessionType = "env"
-	}
-	metricActiveSessions.WithLabelValues(sessionType).Dec()
-	if h.d.Telemetry != nil {
-		h.d.Telemetry.Append(telemetry.Event{Type: string(telemetry.SessionExpired), SessionType: sessionType, UserID: sess.UserID, SessionID: id, ChallengeID: sess.ChallengeID, Status: "terminated"})
-	}
-
-	if _, err := h.d.Store.TouchDesiredVersion(id, "session_terminate"); err != nil {
-		log.Printf("session %s: touch desired version failed: %v", id, err)
-	}
-	h.d.Controller.Touch(id, "session_terminate")
+	terminateSessionRecord(h.d, sess)
 
 	c.JSON(http.StatusOK, gin.H{"session_id": id, "status": "terminated"})
 }
