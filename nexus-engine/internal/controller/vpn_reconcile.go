@@ -8,7 +8,15 @@ import (
 	pb "github.com/abhi-vmlinuz/nexus-framework/nexus-engine/gen/contracts/nexus/nodeagent/v1"
 	"github.com/abhi-vmlinuz/nexus-framework/nexus-engine/internal/nodeagent"
 	"github.com/abhi-vmlinuz/nexus-framework/nexus-engine/internal/state"
+	"github.com/abhi-vmlinuz/nexus-framework/nexus-engine/internal/telemetry"
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/promauto"
 )
+
+var metricVPNActiveHandshakes = promauto.NewGauge(prometheus.GaugeOpts{
+	Name: "nexus_vpn_active_handshakes",
+	Help: "Current WireGuard peers with handshake within 180s.",
+})
 
 // VPNStore is the subset of state.Store needed for WireGuard reconciliation.
 type VPNStore interface {
@@ -26,6 +34,16 @@ type VPNAgent interface {
 // Missing or IP-mismatched peers are re-ensured; orphaned/zombie keys not in
 // Redis are revoked. No-ops cleanly when wg0 is down (e.g. dev mode).
 func ReconcileVPNPeers(ctx context.Context, store VPNStore, agent VPNAgent) {
+	reconcileVPNPeers(ctx, store, agent, nil, nil)
+}
+
+func reconcileVPNPeers(
+	ctx context.Context,
+	store VPNStore,
+	agent VPNAgent,
+	tel *telemetry.Logger,
+	seenHandshakes map[string]bool,
+) {
 	if store == nil || agent == nil {
 		return
 	}
@@ -36,6 +54,7 @@ func ReconcileVPNPeers(ctx context.Context, store VPNStore, agent VPNAgent) {
 		return
 	}
 	if !status.GetInterfaceUp() {
+		metricVPNActiveHandshakes.Set(0)
 		return
 	}
 
@@ -51,9 +70,23 @@ func ReconcileVPNPeers(ctx context.Context, store VPNStore, agent VPNAgent) {
 	}
 
 	liveByPubKey := make(map[string]*pb.WireGuardPeer, len(status.GetPeers()))
+	activeHandshakes := 0
 	for _, peer := range status.GetPeers() {
 		liveByPubKey[peer.GetPublicKey()] = peer
+		if peer.GetConnected() {
+			activeHandshakes++
+			if cfg, ok := desiredByPubKey[peer.GetPublicKey()]; ok && tel != nil && seenHandshakes != nil && !seenHandshakes[cfg.UserID] {
+				seenHandshakes[cfg.UserID] = true
+				tel.Append(telemetry.Event{
+					Type:   string(telemetry.VPNHandshakeSeen),
+					UserID: cfg.UserID,
+					Status: "connected",
+					Detail: cfg.VPNip,
+				})
+			}
+		}
 	}
+	metricVPNActiveHandshakes.Set(float64(activeHandshakes))
 
 	// 1. Prune orphaned/zombie peers before ensuring desired peers so stale keys
 	// holding an IP are cleared first.
@@ -82,15 +115,16 @@ func ReconcileVPNPeers(ctx context.Context, store VPNStore, agent VPNAgent) {
 
 // StartVPNReconciler runs an immediate WireGuard reconcile pass and repeats on
 // interval until ctx is cancelled.
-func StartVPNReconciler(ctx context.Context, store *state.Store, agent *nodeagent.Client, interval time.Duration) {
+func StartVPNReconciler(ctx context.Context, store *state.Store, agent *nodeagent.Client, tel *telemetry.Logger, interval time.Duration) {
 	if store == nil || agent == nil {
 		return
 	}
 	if interval <= 0 {
 		interval = 60 * time.Second
 	}
+	seenHandshakes := make(map[string]bool)
 	go func() {
-		ReconcileVPNPeers(ctx, store, agent)
+		reconcileVPNPeers(ctx, store, agent, tel, seenHandshakes)
 		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
 		for {
@@ -98,7 +132,7 @@ func StartVPNReconciler(ctx context.Context, store *state.Store, agent *nodeagen
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				ReconcileVPNPeers(ctx, store, agent)
+				reconcileVPNPeers(ctx, store, agent, tel, seenHandshakes)
 			}
 		}
 	}()

@@ -10,12 +10,12 @@ var (
 		Name:    "nexus_session_create_duration_seconds",
 		Help:    "Session create latency including pod spawn wait.",
 		Buckets: []float64{1, 2, 5, 10, 30, 60, 90},
-	}, []string{"status"})
+	}, []string{"status", "session_type"})
 
 	metricSessionCreateTotal = promauto.NewCounterVec(prometheus.CounterOpts{
 		Name: "nexus_session_create_total",
-		Help: "Session create attempts by status.",
-	}, []string{"status"})
+		Help: "Session create attempts by status and session type.",
+	}, []string{"status", "session_type"})
 
 	metricVPNClaimDuration = promauto.NewHistogramVec(prometheus.HistogramOpts{
 		Name:    "nexus_vpn_claim_duration_seconds",
@@ -28,10 +28,10 @@ var (
 		Help: "VPN claims by status (claimed, cached, exhausted).",
 	}, []string{"status"})
 
-	metricActiveSessions = promauto.NewGauge(prometheus.GaugeOpts{
+	metricActiveSessions = promauto.NewGaugeVec(prometheus.GaugeOpts{
 		Name: "nexus_active_sessions",
-		Help: "Current active sessions (running + creating).",
-	})
+		Help: "Current active sessions (running + creating) by session type.",
+	}, []string{"session_type"})
 
 	metricVPNIPsUsed = promauto.NewGauge(prometheus.GaugeOpts{
 		Name: "nexus_vpn_ips_used",
