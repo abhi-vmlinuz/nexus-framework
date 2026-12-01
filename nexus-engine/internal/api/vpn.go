@@ -153,12 +153,22 @@ func (h *vpnHandler) Status(c *gin.Context) {
 	}
 
 	connected := false
+	var lastHandshakeUnix int64
+	var handshakeAgeSeconds int64 = -1
 	if h.d.NodeAgent != nil {
 		resp, err := h.d.NodeAgent.GetWireGuardStatus(context.Background())
 		if err == nil && resp != nil {
 			for _, peer := range resp.Peers {
 				if peer.PublicKey == cfg.PublicKey {
 					connected = peer.Connected
+					lastHandshakeUnix = peer.LastHandshakeUnix
+					if lastHandshakeUnix > 0 {
+						age := time.Now().Unix() - lastHandshakeUnix
+						if age < 0 {
+							age = 0
+						}
+						handshakeAgeSeconds = age
+					}
 					break
 				}
 			}
@@ -166,10 +176,12 @@ func (h *vpnHandler) Status(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, gin.H{
-		"has_vpn":    true,
-		"vpn_ip":     cfg.VPNip,
-		"public_key": cfg.PublicKey,
-		"connected":  connected,
+		"has_vpn":               true,
+		"vpn_ip":                cfg.VPNip,
+		"public_key":            cfg.PublicKey,
+		"connected":             connected,
+		"last_handshake_unix":   lastHandshakeUnix,
+		"handshake_age_seconds": handshakeAgeSeconds,
 	})
 }
 
