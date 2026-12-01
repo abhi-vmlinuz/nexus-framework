@@ -102,3 +102,10 @@ Append-only. Newest at the bottom. Don't edit old entries; supersede them with a
 - Over: leaving `vpn_ips` to leak on node-agent errors or changing a user's VPN IP on key rotation (which strands active `EnsureUserIsolation` iptables rules).
 - Because: 200+ concurrent users on a single k3s host cannot survive unbounded pods or leaked `/22` addresses, and "connected" must reflect an actual WireGuard handshake rather than peer presence.
 - Revisit if: multi-node k8s replaces single-host limits, or `Regenerate` is explicitly intended to rotate IPs alongside revoking isolation rules.
+
+## D-026: Per-challenge internet_allowed egress opt-in
+- Date: 2026-11-27
+- Chose: `Challenge.InternetAllowed` (`internet_allowed` boolean, default false) propagated via `SpawnRequest.InternetAllowed` to pod label `nexus-internet=true`, paired with `nexus-challenge-internet` NetworkPolicy in `deploy/network-policy-prod.yaml`.
+- Over: keeping all challenge pods strictly offline even when a challenge legitimately needs outbound HTTP/API access.
+- Because: NetworkPolicies are additive; default-deny (`nexus-prod-isolate`) stays enforced for all challenge pods unless explicitly opted in at challenge registration.
+- Revisit if: per-challenge domain allowlists are needed instead of all-or-nothing egress.
