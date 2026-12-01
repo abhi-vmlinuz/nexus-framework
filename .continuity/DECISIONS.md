@@ -126,3 +126,13 @@ Append-only. Newest at the bottom. Don't edit old entries; supersede them with a
 - Over: updating only `deploy/setup.sh` or relying on manual systemd drop-ins after install.
 - Because: `nexus-installer` is the primary binary provisioning path while `deploy/setup.sh` remains the shell fallback; fresh installs must match the hardened runtime configuration out of the box.
 - Revisit if: `deploy/setup.sh` is formally retired in favor of `nexus-installer` alone.
+
+## D-029: Buffered event telemetry, session_type labels, and 30d Prometheus/node_exporter stack
+- Date: 2026-12-01
+- Chose:
+  1. Ported `feat/telemetry-t1-scrape-stack` (`deploy/monitoring/**`, `kubectl-proxy`, `kube-state-metrics` with `runAsNonRoot`, provisioned Grafana dashboard) onto `main` with `30d` / `2GB` Prometheus retention and `prom/node-exporter:v1.8.2`.
+  2. Replaced per-write `fsync` in `telemetry/events.go` with a buffered channel flushing every `1s` or `50` events (`Close()` on shutdown).
+  3. Added `session_type="env"|"challenge"` labels to `nexus_session_create_*` and `nexus_active_sessions` metrics + `events.jsonl`, added `terminal_connected`/`terminal_disconnected` events (`duration_ms`, `rx_bytes`, `tx_bytes`), and added `nexus_vpn_active_handshakes` gauge + one-time `vpn_handshake_seen` event in `vpn_reconcile.go`.
+- Over: per-write `fsync` on `events.jsonl`, 15d Prometheus retention, and building an in-app BI reporting UI before Dec 18-19.
+- Because: avoids disk I/O contention under 200-user load, preserves event TSDB blocks for 30 days for offline DuckDB/Python post-event reporting, and separates AttackBox vs. Challenge vs. active VPN adoption cleanly.
+- Revisit if: post-event reporting moves to a live warehouse or `events.jsonl` volume requires rotation.

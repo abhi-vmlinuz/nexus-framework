@@ -80,16 +80,17 @@ func main() {
 	)
 	ctrl.Start()
 
-	vpnCtx, vpnCancel := context.WithCancel(context.Background())
-	defer vpnCancel()
-	controller.StartVPNReconciler(vpnCtx, store, agentClient, 60*time.Second)
-
 	// ── Telemetry (file-backed JSONL, survives Redis restarts) ───────────────
 	tel, err := telemetry.New("")
 	if err != nil {
 		log.Printf("telemetry disabled: %v", err)
 		tel = nil
 	}
+	defer tel.Close()
+
+	vpnCtx, vpnCancel := context.WithCancel(context.Background())
+	defer vpnCancel()
+	controller.StartVPNReconciler(vpnCtx, store, agentClient, tel, 60*time.Second)
 
 	// ── HTTP server ─────────────────────────────────────────────────────────
 	if cfg.IsProd() {

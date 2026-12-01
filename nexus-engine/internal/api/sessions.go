@@ -123,10 +123,10 @@ func (h *sessionHandler) Create(c *gin.Context) {
 	podInfo, err := h.d.K8s.SpawnPod(spawnReq)
 	if err != nil {
 		log.Printf("session %s: pod spawn failed: %v", sessionID, err)
-		metricSessionCreateTotal.WithLabelValues("failed").Inc()
-		metricSessionCreateDuration.WithLabelValues("failed").Observe(time.Since(createStart).Seconds())
+		metricSessionCreateTotal.WithLabelValues("failed", "challenge").Inc()
+		metricSessionCreateDuration.WithLabelValues("failed", "challenge").Observe(time.Since(createStart).Seconds())
 		if h.d.Telemetry != nil {
-			h.d.Telemetry.Append(telemetry.Event{Type: string(telemetry.SessionFailed), UserID: req.UserID, SessionID: sessionID, ChallengeID: req.ChallengeID, DurationMs: time.Since(createStart).Milliseconds(), Status: "failed", Detail: err.Error()})
+			h.d.Telemetry.Append(telemetry.Event{Type: string(telemetry.SessionFailed), SessionType: "challenge", UserID: req.UserID, SessionID: sessionID, ChallengeID: req.ChallengeID, DurationMs: time.Since(createStart).Milliseconds(), Status: "failed", Detail: err.Error()})
 		}
 		c.JSON(http.StatusServiceUnavailable, gin.H{
 			"error":   "POD_SPAWN_FAILED",
@@ -190,12 +190,12 @@ func (h *sessionHandler) Create(c *gin.Context) {
 	h.d.Controller.Touch(sessionID, "session_create")
 
 	log.Printf("session %s: created | pod_ip=%s", sessionID, podInfo.PodIP)
-	metricSessionCreateTotal.WithLabelValues("created").Inc()
-	metricSessionCreateDuration.WithLabelValues("created").Observe(time.Since(createStart).Seconds())
-	metricActiveSessions.Inc()
+	metricSessionCreateTotal.WithLabelValues("created", "challenge").Inc()
+	metricSessionCreateDuration.WithLabelValues("created", "challenge").Observe(time.Since(createStart).Seconds())
+	metricActiveSessions.WithLabelValues("challenge").Inc()
 	if h.d.Telemetry != nil {
-		h.d.Telemetry.Append(telemetry.Event{Type: string(telemetry.SessionCreated), UserID: req.UserID, SessionID: sessionID, ChallengeID: req.ChallengeID, DurationMs: time.Since(createStart).Milliseconds(), Status: "created"})
-		h.d.Telemetry.Append(telemetry.Event{Type: string(telemetry.SessionReady), UserID: req.UserID, SessionID: sessionID, ChallengeID: req.ChallengeID, DurationMs: time.Since(createStart).Milliseconds(), Status: "ready"})
+		h.d.Telemetry.Append(telemetry.Event{Type: string(telemetry.SessionCreated), SessionType: "challenge", UserID: req.UserID, SessionID: sessionID, ChallengeID: req.ChallengeID, DurationMs: time.Since(createStart).Milliseconds(), Status: "created"})
+		h.d.Telemetry.Append(telemetry.Event{Type: string(telemetry.SessionReady), SessionType: "challenge", UserID: req.UserID, SessionID: sessionID, ChallengeID: req.ChallengeID, DurationMs: time.Since(createStart).Milliseconds(), Status: "ready"})
 	}
 
 	type ServiceInfo struct {
@@ -371,10 +371,10 @@ func (h *sessionHandler) CreateEnv(c *gin.Context) {
 	podInfo, err := h.d.K8s.SpawnPod(spawnReq)
 	if err != nil {
 		log.Printf("session %s: env pod spawn failed: %v", sessionID, err)
-		metricSessionCreateTotal.WithLabelValues("failed").Inc()
-		metricSessionCreateDuration.WithLabelValues("failed").Observe(time.Since(createStart).Seconds())
+		metricSessionCreateTotal.WithLabelValues("failed", "env").Inc()
+		metricSessionCreateDuration.WithLabelValues("failed", "env").Observe(time.Since(createStart).Seconds())
 		if h.d.Telemetry != nil {
-			h.d.Telemetry.Append(telemetry.Event{Type: string(telemetry.SessionFailed), UserID: req.UserID, SessionID: sessionID, DurationMs: time.Since(createStart).Milliseconds(), Status: "failed", Detail: err.Error()})
+			h.d.Telemetry.Append(telemetry.Event{Type: string(telemetry.SessionFailed), SessionType: "env", UserID: req.UserID, SessionID: sessionID, DurationMs: time.Since(createStart).Milliseconds(), Status: "failed", Detail: err.Error()})
 		}
 		c.JSON(http.StatusServiceUnavailable, gin.H{
 			"error":   "POD_SPAWN_FAILED",
@@ -428,12 +428,12 @@ func (h *sessionHandler) CreateEnv(c *gin.Context) {
 	}
 	h.d.Controller.Touch(sessionID, "env_create")
 
-	metricSessionCreateTotal.WithLabelValues("created").Inc()
-	metricSessionCreateDuration.WithLabelValues("created").Observe(time.Since(createStart).Seconds())
-	metricActiveSessions.Inc()
+	metricSessionCreateTotal.WithLabelValues("created", "env").Inc()
+	metricSessionCreateDuration.WithLabelValues("created", "env").Observe(time.Since(createStart).Seconds())
+	metricActiveSessions.WithLabelValues("env").Inc()
 	if h.d.Telemetry != nil {
-		h.d.Telemetry.Append(telemetry.Event{Type: string(telemetry.SessionCreated), UserID: req.UserID, SessionID: sessionID, DurationMs: time.Since(createStart).Milliseconds(), Status: "created"})
-		h.d.Telemetry.Append(telemetry.Event{Type: string(telemetry.SessionReady), UserID: req.UserID, SessionID: sessionID, DurationMs: time.Since(createStart).Milliseconds(), Status: "ready"})
+		h.d.Telemetry.Append(telemetry.Event{Type: string(telemetry.SessionCreated), SessionType: "env", UserID: req.UserID, SessionID: sessionID, DurationMs: time.Since(createStart).Milliseconds(), Status: "created"})
+		h.d.Telemetry.Append(telemetry.Event{Type: string(telemetry.SessionReady), SessionType: "env", UserID: req.UserID, SessionID: sessionID, DurationMs: time.Since(createStart).Milliseconds(), Status: "ready"})
 	}
 
 	log.Printf("session %s: env pod created | pod_ip=%s", sessionID, podInfo.PodIP)
@@ -543,9 +543,13 @@ func (h *sessionHandler) Terminate(c *gin.Context) {
 	// Update session status.
 	sess.Status = "terminated"
 	h.d.Store.UpdateSession(sess)
-	metricActiveSessions.Dec()
+	sessionType := "challenge"
+	if sess.ChallengeID == "" {
+		sessionType = "env"
+	}
+	metricActiveSessions.WithLabelValues(sessionType).Dec()
 	if h.d.Telemetry != nil {
-		h.d.Telemetry.Append(telemetry.Event{Type: string(telemetry.SessionExpired), UserID: sess.UserID, SessionID: id, ChallengeID: sess.ChallengeID, Status: "terminated"})
+		h.d.Telemetry.Append(telemetry.Event{Type: string(telemetry.SessionExpired), SessionType: sessionType, UserID: sess.UserID, SessionID: id, ChallengeID: sess.ChallengeID, Status: "terminated"})
 	}
 
 	if _, err := h.d.Store.TouchDesiredVersion(id, "session_terminate"); err != nil {
