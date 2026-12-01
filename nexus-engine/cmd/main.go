@@ -80,6 +80,10 @@ func main() {
 	)
 	ctrl.Start()
 
+	vpnCtx, vpnCancel := context.WithCancel(context.Background())
+	defer vpnCancel()
+	controller.StartVPNReconciler(vpnCtx, store, agentClient, 60*time.Second)
+
 	// ── Telemetry (file-backed JSONL, survives Redis restarts) ───────────────
 	tel, err := telemetry.New("")
 	if err != nil {

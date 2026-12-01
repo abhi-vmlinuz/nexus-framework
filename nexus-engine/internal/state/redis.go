@@ -595,6 +595,33 @@ func (s *Store) DeleteVPNConfig(userID string) error {
 	return s.client.Del(s.ctx, fmt.Sprintf("vpn:%s", userID)).Err()
 }
 
+// ListVPNConfigs scans and returns all persisted per-user VPN configs.
+func (s *Store) ListVPNConfigs() ([]*VPNConfig, error) {
+	var configs []*VPNConfig
+	iter := s.client.Scan(s.ctx, 0, "vpn:*", 100).Iterator()
+	for iter.Next(s.ctx) {
+		data, err := s.client.Get(s.ctx, iter.Val()).Result()
+		if err == redis.Nil {
+			continue
+		}
+		if err != nil {
+			return nil, fmt.Errorf("get %s: %w", iter.Val(), err)
+		}
+		var cfg VPNConfig
+		if err := json.Unmarshal([]byte(data), &cfg); err != nil {
+			log.Printf("WARNING: invalid VPN config at %s: %v", iter.Val(), err)
+			continue
+		}
+		if cfg.UserID != "" && cfg.PublicKey != "" && cfg.VPNip != "" {
+			configs = append(configs, &cfg)
+		}
+	}
+	if err := iter.Err(); err != nil {
+		return nil, fmt.Errorf("scan vpn configs: %w", err)
+	}
+	return configs, nil
+}
+
 // GetNextAvailableVPNIP returns the next free IP in 10.8.0.0/22 (10.8.0.2-10.8.3.254).
 // Returns an error if the pool is exhausted (~1015 concurrent users).
 // Deprecated: Use ClaimNextAvailableVPNIP for atomic allocation.

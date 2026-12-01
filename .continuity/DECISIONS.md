@@ -109,3 +109,13 @@ Append-only. Newest at the bottom. Don't edit old entries; supersede them with a
 - Over: keeping all challenge pods strictly offline even when a challenge legitimately needs outbound HTTP/API access.
 - Because: NetworkPolicies are additive; default-deny (`nexus-prod-isolate`) stays enforced for all challenge pods unless explicitly opted in at challenge registration.
 - Revisit if: per-challenge domain allowlists are needed instead of all-or-nothing egress.
+
+## D-027: Idempotent WireGuard reconciliation and atomic peer rotation
+- Date: 2026-12-01
+- Chose:
+  1. `Store.ListVPNConfigs` (`redis.go`) + `controller.StartVPNReconciler` (`vpn_reconcile.go`) running on startup and every 60s to converge live `wg0` + `wg0.conf` with Redis `vpn:*` (restoring missing/drifted peers and pruning orphaned pubkeys via existing frozen gRPC calls).
+  2. Section-aware `filter_peer_block` in `wireguard.rs`, `0600` mode on `wg0.conf.tmp`, and runtime removal of rotated/IP-conflicting pubkeys inside `ensure_peer`.
+  3. Mutex-cached `getServerPubKey` (caches only on success) and `MTU = 1380` in `vpn.go`.
+- Over: lazy per-request peer repair only, hardcoded 4-line `wg0.conf` stripping, and `sync.Once` error caching.
+- Because: `wg0` restarts, key rotations (`Regenerate`), and partial failures otherwise leave zombie `(none)` peers, drop peers until users re-download `.conf`, or wedge server pubkey lookup until engine restart.
+- Revisit if: WireGuard peer count grows large enough to require incremental diffing or a dedicated `SyncWireGuardPeers` RPC.
