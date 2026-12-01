@@ -119,3 +119,10 @@ Append-only. Newest at the bottom. Don't edit old entries; supersede them with a
 - Over: lazy per-request peer repair only, hardcoded 4-line `wg0.conf` stripping, and `sync.Once` error caching.
 - Because: `wg0` restarts, key rotations (`Regenerate`), and partial failures otherwise leave zombie `(none)` peers, drop peers until users re-download `.conf`, or wedge server pubkey lookup until engine restart.
 - Revisit if: WireGuard peer count grows large enough to require incremental diffing or a dedicated `SyncWireGuardPeers` RPC.
+
+## D-028: Provisioning parity across setup.sh and nexus-installer
+- Date: 2026-12-01
+- Chose: update both `deploy/setup.sh` and `nexus-installer/internal/installer.go` to create `/var/lib/nexus/artifacts`, set `NEXUS_ENV_IMAGE=nexus-kali-slim:latest`, `NEXUS_ARTIFACT_ROOT=/var/lib/nexus/artifacts`, and `NEXUS_MAX_SESSIONS=250`, apply `LimitRange`/`ResourceQuota` (`250` pods), and apply the 3-policy prod NetworkPolicy set (default-deny egress + `nexus-env-internet` + `nexus-challenge-internet`); also ensure `/var/lib/nexus/redis` is created and detect the default outbound interface for `wg0` MASQUERADE in `nexus-installer`.
+- Over: updating only `deploy/setup.sh` or relying on manual systemd drop-ins after install.
+- Because: `nexus-installer` is the primary binary provisioning path while `deploy/setup.sh` remains the shell fallback; fresh installs must match the hardened runtime configuration out of the box.
+- Revisit if: `deploy/setup.sh` is formally retired in favor of `nexus-installer` alone.
