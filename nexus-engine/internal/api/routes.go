@@ -95,6 +95,9 @@ func Register(r *gin.Engine, d Deps) {
 		admin := v1.Group("/admin")
 		h := newAdminHandler(d)
 		admin.GET("/sessions", h.Sessions)
+		admin.DELETE("/sessions/by-user/:user_id", h.KillSessionsByUser)
+		admin.DELETE("/sessions/by-challenge/:challenge_id", h.KillSessionsByChallenge)
+		admin.POST("/sessions/purge-all", h.PurgeAllSessions)
 		admin.GET("/nodes", h.Nodes)
 		admin.GET("/cluster/health", h.ClusterHealth)
 		admin.GET("/config", h.Config)
@@ -102,10 +105,17 @@ func Register(r *gin.Engine, d Deps) {
 		admin.PUT("/registry", h.UpdateRegistry)
 		admin.POST("/reconcile", h.TriggerReconcile)
 
-		// Cluster visibility
+		// Cluster visibility & pod troubleshooting
 		admin.GET("/cluster/pods", h.GetClusterPods)
+		admin.GET("/cluster/pods/:name/logs", h.GetPodLogs)
+		admin.DELETE("/cluster/pods/:name", h.DeleteOrphanPod)
 		admin.GET("/cluster/nodes", h.GetClusterNodes)
 		admin.GET("/cluster/network-policies", h.GetNetworkPolicies)
+
+		// Admin VPN lifecycle & isolation sync
+		admin.DELETE("/vpn/:user_id", h.RevokeUserVPN)
+		admin.POST("/vpn/:user_id/resync", h.ResyncUserVPN)
+		admin.POST("/vpn/reconcile", h.ReconcileVPN)
 
 		// Registry visibility
 		admin.GET("/registry/images", h.GetRegistryImages)

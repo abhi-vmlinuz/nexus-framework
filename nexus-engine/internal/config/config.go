@@ -157,6 +157,9 @@ type SessionConfig struct {
 	// MaxGlobalSessions is the cluster-wide cap on concurrent active sessions.
 	// 0 means unlimited. Set via NEXUS_MAX_SESSIONS.
 	MaxGlobalSessions int
+
+	// SpawnsPaused blocks new challenge/AttackBox session spawns when true.
+	SpawnsPaused bool
 }
 
 // Load reads configuration from environment variables.
@@ -202,6 +205,7 @@ func (c *Config) SaveToFile(path string) error {
 	fmt.Fprintf(f, "NEXUS_DEFAULT_MEMORY_LIMIT=%s\n", c.Challenge.DefaultMemoryLimit)
 	fmt.Fprintf(f, "NEXUS_DEFAULT_SESSION_TTL_MINUTES=%d\n", c.Session.DefaultTTLMinutes)
 	fmt.Fprintf(f, "NEXUS_MAX_SESSIONS_PER_USER=%d\n", c.Session.MaxPerUser)
+	fmt.Fprintf(f, "NEXUS_MAX_SESSIONS=%d\n", c.Session.MaxGlobalSessions)
 	fmt.Fprintf(f, "NEXUS_MAX_WORKERS=%d\n", c.Reconciler.MaxWorkers)
 	fmt.Fprintf(f, "NEXUS_ENV_IMAGE=%s\n", c.Env.Image)
 	fmt.Fprintf(f, "NEXUS_ENV_TTL_MINUTES=%d\n", c.Env.TTLMinutes)
@@ -404,6 +408,24 @@ func (c *Config) SetMaxPerUser(val int) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.Session.MaxPerUser = val
+}
+
+func (c *Config) SetMaxGlobalSessions(val int) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.Session.MaxGlobalSessions = val
+}
+
+func (c *Config) IsSpawnsPaused() bool {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.Session.SpawnsPaused
+}
+
+func (c *Config) SetSpawnsPaused(paused bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.Session.SpawnsPaused = paused
 }
 
 func (c *Config) SetMaxWorkers(val int) {

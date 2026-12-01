@@ -562,6 +562,45 @@ func (c *Client) TerminatePod(sessionID string) error {
 	return nil
 }
 
+// GetPodLogs returns the last tailLines of logs for a nexus-managed pod.
+func (c *Client) GetPodLogs(podName string, tailLines int64) (string, error) {
+	if !strings.HasPrefix(podName, podNamePrefix) {
+		return "", fmt.Errorf("refusing logs for non-nexus pod %q", podName)
+	}
+	if tailLines <= 0 || tailLines > 2000 {
+		tailLines = 100
+	}
+	ctx, cancel := k8sCtx()
+	defer cancel()
+	req := c.clientset.CoreV1().Pods(c.namespace).GetLogs(podName, &corev1.PodLogOptions{
+		TailLines: &tailLines,
+	})
+	stream, err := req.Stream(ctx)
+	if err != nil {
+		return "", fmt.Errorf("stream pod logs %s: %w", podName, err)
+	}
+	defer stream.Close()
+	data, err := io.ReadAll(io.LimitReader(stream, 1<<20)) // cap 1 MiB
+	if err != nil {
+		return "", fmt.Errorf("read pod logs %s: %w", podName, err)
+	}
+	return string(data), nil
+}
+
+// DeletePodByName force-deletes a nexus-managed pod by its full Kubernetes name.
+func (c *Client) DeletePodByName(podName string) error {
+	if !strings.HasPrefix(podName, podNamePrefix) {
+		return fmt.Errorf("refusing delete for non-nexus pod %q", podName)
+	}
+	ctx, cancel := k8sCtx()
+	defer cancel()
+	err := c.clientset.CoreV1().Pods(c.namespace).Delete(ctx, podName, metav1.DeleteOptions{})
+	if err != nil && !isNotFound(err) {
+		return fmt.Errorf("delete pod %s: %w", podName, err)
+	}
+	return nil
+}
+
 // GetPodStatus returns the Kubernetes pod phase string.
 // Returns "not_found" if the pod does not exist.
 func (c *Client) GetPodStatus(sessionID string) (string, error) {

@@ -2,14 +2,18 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"log"
 	"net/http"
 	"os"
 	"os/exec"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
+	"github.com/abhi-vmlinuz/nexus-framework/nexus-engine/internal/controller"
+	"github.com/abhi-vmlinuz/nexus-framework/nexus-engine/internal/state"
 	"github.com/gin-gonic/gin"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 )
@@ -25,6 +29,17 @@ func (h *adminHandler) Sessions(c *gin.Context) {
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
+	}
+	filterType := strings.TrimSpace(c.Query("type"))
+	if filterType == "env" || filterType == "challenge" {
+		filtered := make([]state.Session, 0, len(sessions))
+		for _, s := range sessions {
+			isEnv := s.ChallengeID == ""
+			if (filterType == "env" && isEnv) || (filterType == "challenge" && !isEnv) {
+				filtered = append(filtered, s)
+			}
+		}
+		sessions = filtered
 	}
 	c.JSON(http.StatusOK, gin.H{"sessions": sessions, "count": len(sessions)})
 }
@@ -89,8 +104,10 @@ func (h *adminHandler) Config(c *gin.Context) {
 			"max_workers":        h.d.Cfg.Reconciler.MaxWorkers,
 		},
 		"session": gin.H{
-			"default_ttl_minutes":   h.d.Cfg.Session.DefaultTTLMinutes,
-			"max_sessions_per_user": h.d.Cfg.Session.MaxPerUser,
+			"default_ttl_minutes":   h.d.Cfg.GetDefaultTTLMinutes(),
+			"max_sessions_per_user": h.d.Cfg.GetMaxPerUser(),
+			"max_global_sessions":   h.d.Cfg.GetMaxGlobalSessions(),
+			"spawns_paused":         h.d.Cfg.IsSpawnsPaused(),
 		},
 		"challenge": gin.H{
 			"default_cpu_limit":    h.d.Cfg.Challenge.DefaultCPULimit,
@@ -104,6 +121,8 @@ type UpdateConfigRequest struct {
 	DefaultMemoryLimit *string `json:"default_memory_limit,omitempty"`
 	DefaultTTLMinutes  *int    `json:"default_ttl_minutes,omitempty"`
 	MaxSessionsPerUser *int    `json:"max_sessions_per_user,omitempty"`
+	MaxGlobalSessions  *int    `json:"max_global_sessions,omitempty"`
+	SpawnsPaused       *bool   `json:"spawns_paused,omitempty"`
 	MaxWorkers         *int    `json:"max_workers,omitempty"`
 }
 
@@ -126,14 +145,23 @@ func (h *adminHandler) UpdateConfig(c *gin.Context) {
 	if req.MaxSessionsPerUser != nil {
 		h.d.Cfg.SetMaxPerUser(*req.MaxSessionsPerUser)
 	}
+	if req.MaxGlobalSessions != nil {
+		h.d.Cfg.SetMaxGlobalSessions(*req.MaxGlobalSessions)
+	}
+	if req.SpawnsPaused != nil {
+		h.d.Cfg.SetSpawnsPaused(*req.SpawnsPaused)
+	}
 	if req.MaxWorkers != nil {
 		h.d.Cfg.SetMaxWorkers(*req.MaxWorkers)
 	}
 
-	// Persist to disk
+	// Persist to disk (in dev mode, warn if /etc/nexus/engine.env is absent/unwritable).
 	if err := h.d.Cfg.SaveToFile("/etc/nexus/engine.env"); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to persist config: " + err.Error()})
-		return
+		if h.d.Cfg.IsProd() {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to persist config: " + err.Error()})
+			return
+		}
+		log.Printf("[ADMIN] config persisted in memory only (dev SaveToFile skipped: %v)", err)
 	}
 
 	c.JSON(http.StatusOK, gin.H{
@@ -278,6 +306,172 @@ func metricsHandler() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		h.ServeHTTP(c.Writer, c.Request)
 	}
+}
+
+// ─── Atomic Session / Pod / VPN Admin Ops ────────────────────────────────────
+
+func (h *adminHandler) killMatchingSessions(match func(state.Session) bool) ([]string, error) {
+	sessions, err := h.d.Store.ListActiveSessions()
+	if err != nil {
+		return nil, err
+	}
+	killed := make([]string, 0)
+	for _, sess := range sessions {
+		if match(sess) {
+			terminateSessionRecord(h.d, sess)
+			killed = append(killed, sess.ID)
+		}
+	}
+	return killed, nil
+}
+
+func (h *adminHandler) KillSessionsByUser(c *gin.Context) {
+	userID := strings.TrimSpace(c.Param("user_id"))
+	if userID == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "user_id required"})
+		return
+	}
+	killed, err := h.killMatchingSessions(func(s state.Session) bool { return s.UserID == userID })
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"user_id": userID, "terminated": killed, "count": len(killed)})
+}
+
+func (h *adminHandler) KillSessionsByChallenge(c *gin.Context) {
+	challengeID := strings.TrimSpace(c.Param("challenge_id"))
+	if challengeID == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "challenge_id required"})
+		return
+	}
+	killed, err := h.killMatchingSessions(func(s state.Session) bool { return s.ChallengeID == challengeID })
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"challenge_id": challengeID, "terminated": killed, "count": len(killed)})
+}
+
+func (h *adminHandler) PurgeAllSessions(c *gin.Context) {
+	var body struct {
+		Confirm string `json:"confirm"`
+	}
+	if err := c.ShouldBindJSON(&body); err != nil || body.Confirm != "PURGE" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "confirmation required: {\"confirm\":\"PURGE\"}"})
+		return
+	}
+	killed, err := h.killMatchingSessions(func(state.Session) bool { return true })
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"terminated": killed, "count": len(killed)})
+}
+
+func (h *adminHandler) GetPodLogs(c *gin.Context) {
+	if h.d.K8s == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "k8s not connected"})
+		return
+	}
+	podName := strings.TrimSpace(c.Param("name"))
+	tail, _ := strconv.ParseInt(c.DefaultQuery("tail", "100"), 10, 64)
+	logs, err := h.d.K8s.GetPodLogs(podName, tail)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"pod": podName, "logs": logs})
+}
+
+func (h *adminHandler) DeleteOrphanPod(c *gin.Context) {
+	if h.d.K8s == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "k8s not connected"})
+		return
+	}
+	podName := strings.TrimSpace(c.Param("name"))
+	if err := h.d.K8s.DeletePodByName(podName); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"pod": podName, "status": "deleted"})
+}
+
+func (h *adminHandler) RevokeUserVPN(c *gin.Context) {
+	userID := strings.TrimSpace(c.Param("user_id"))
+	if userID == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "user_id required"})
+		return
+	}
+	cfg, err := h.d.Store.GetVPNConfig(userID)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	if cfg != nil && h.d.NodeAgent != nil {
+		ctx := context.Background()
+		if err := h.d.NodeAgent.RevokeWireGuardPeer(ctx, userID, cfg.PublicKey); err != nil {
+			log.Printf("[ADMIN-VPN] RevokeWireGuardPeer(%s) warning: %v", userID, err)
+		}
+		if err := h.d.NodeAgent.RevokeUserIsolation(ctx, userID, cfg.VPNip); err != nil {
+			log.Printf("[ADMIN-VPN] RevokeUserIsolation(%s) warning: %v", userID, err)
+		}
+	}
+	if err := h.d.Store.DeleteVPNConfig(userID); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	if cfg != nil {
+		metricVPNIPsUsed.Dec()
+	}
+	c.JSON(http.StatusOK, gin.H{"user_id": userID, "revoked": cfg != nil})
+}
+
+func (h *adminHandler) ResyncUserVPN(c *gin.Context) {
+	userID := strings.TrimSpace(c.Param("user_id"))
+	if userID == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "user_id required"})
+		return
+	}
+	if h.d.NodeAgent == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "node agent not configured"})
+		return
+	}
+	cfg, err := h.d.Store.GetVPNConfig(userID)
+	if err != nil || cfg == nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "no VPN config for user"})
+		return
+	}
+	ctx := context.Background()
+	if err := h.d.NodeAgent.EnsureWireGuardPeer(ctx, userID, cfg.PublicKey, cfg.VPNip); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	if err := h.d.NodeAgent.EnsureUserIsolation(ctx, userID, cfg.VPNip); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	sessions, _ := h.d.Store.ListActiveSessions()
+	synced := 0
+	for _, s := range sessions {
+		if s.UserID == userID && s.PodIP != "" {
+			if err := h.d.NodeAgent.GrantPodAccess(ctx, userID, s.PodIP); err != nil {
+				log.Printf("[ADMIN-VPN] GrantPodAccess(%s, %s) warning: %v", userID, s.PodIP, err)
+			} else {
+				synced++
+			}
+		}
+	}
+	c.JSON(http.StatusOK, gin.H{"user_id": userID, "vpn_ip": cfg.VPNip, "pod_ips_synced": synced})
+}
+
+func (h *adminHandler) ReconcileVPN(c *gin.Context) {
+	if h.d.NodeAgent == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "node agent not configured"})
+		return
+	}
+	controller.ReconcileVPNPeers(c.Request.Context(), h.d.Store, h.d.NodeAgent)
+	c.JSON(http.StatusOK, gin.H{"status": "reconciled"})
 }
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
