@@ -285,6 +285,9 @@ func InstallRedis(backend, url string) (string, error) {
 		if _, err := RunCommand("sudo /usr/local/bin/nerdctl --address /run/k3s/containerd/containerd.sock ps -a | grep nexus-redis"); err == nil {
 			return "Redis already exists, skipping...", nil
 		}
+		if _, err := RunCommand("sudo mkdir -p /var/lib/nexus/redis"); err != nil {
+			return "", err
+		}
 		return RunCommand("sudo /usr/local/bin/nerdctl --address /run/k3s/containerd/containerd.sock run -d --name nexus-redis --restart always -p 6379:6379 -v /var/lib/nexus/redis:/data redis:7-alpine redis-server --appendonly yes --save \"60 1000\"")
 	}
 	svc := "redis"
@@ -302,12 +305,14 @@ func SetupWireGuard() (string, error) {
 	cmd := `sudo mkdir -p /etc/wireguard && sudo chmod 700 /etc/wireguard;
 	WG_KEY=$(wg genkey);
 	WG_PUB=$(echo "$WG_KEY" | wg pubkey);
+	DEF_IF=$(ip -o route show default 2>/dev/null | awk '{print $5; exit}');
+	DEF_IF=${DEF_IF:-eth0};
 	echo "[Interface]
 Address = 10.8.0.1/22
 ListenPort = 51820
 PrivateKey = $WG_KEY
-PostUp = iptables -A FORWARD -i wg0 -j ACCEPT; iptables -t nat -A POSTROUTING -o eth0 -j MASQUERADE
-PostDown = iptables -D FORWARD -i wg0 -j ACCEPT; iptables -t nat -D POSTROUTING -o eth0 -j MASQUERADE" | sudo tee /etc/wireguard/wg0.conf > /dev/null;
+PostUp = iptables -A FORWARD -i wg0 -j ACCEPT; iptables -t nat -A POSTROUTING -o $DEF_IF -j MASQUERADE
+PostDown = iptables -D FORWARD -i wg0 -j ACCEPT; iptables -t nat -D POSTROUTING -o $DEF_IF -j MASQUERADE" | sudo tee /etc/wireguard/wg0.conf > /dev/null;
 	sudo chmod 600 /etc/wireguard/wg0.conf;
 	sudo systemctl enable wg-quick@wg0 && sudo systemctl start wg-quick@wg0;
 	echo $WG_PUB`
@@ -522,7 +527,14 @@ NEXUS_REGISTRY_AUTH_PASSWORD=%s
 NEXUS_NODE_AGENT_ADDR=%s
 NEXUS_NODE_AGENT_INSECURE=%s
 NEXUS_API_KEY=%s
+NEXUS_ENV_IMAGE=nexus-kali-slim:latest
+NEXUS_ARTIFACT_ROOT=/var/lib/nexus/artifacts
+NEXUS_MAX_SESSIONS=250
 `, conf.Mode, conf.EnginePort, conf.RedisURL, conf.K8sNamespace, conf.RegistryURL, conf.RegistryType, conf.RegistryUser, conf.RegistryPass, conf.NodeAgentAddr, insecure, apiKey)
+
+	if _, err := RunCommand("sudo mkdir -p /var/lib/nexus/artifacts && sudo chmod 755 /var/lib/nexus/artifacts"); err != nil {
+		return "", err
+	}
 
 	tmpEnv := "/tmp/nexus-engine.env"
 	if err := os.WriteFile(tmpEnv, []byte(envContent), 0600); err != nil {
@@ -720,8 +732,40 @@ func SetupShellCompletion(home string) (string, error) {
 	return "No shell completions were installed (framework directories missing or generation failed)", nil
 }
 
-// SetupNetworkPolicies applies the appropriate NetworkPolicy to the K3s cluster.
+// SetupNetworkPolicies applies ResourceQuota/LimitRange and the appropriate
+// NetworkPolicies to the K3s cluster.
 func SetupNetworkPolicies(mode, namespace string) (string, error) {
+	quotaYAML := fmt.Sprintf(`apiVersion: v1
+kind: LimitRange
+metadata:
+  name: nexus-default-limits
+  namespace: %s
+  labels:
+    managed-by: nexus
+spec:
+  limits:
+    - type: Container
+      default:
+        cpu: "500m"
+        memory: "512Mi"
+      defaultRequest:
+        cpu: "100m"
+        memory: "128Mi"
+      max:
+        cpu: "2"
+        memory: "2Gi"
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: nexus-challenges-quota
+  namespace: %s
+  labels:
+    managed-by: nexus
+spec:
+  hard:
+    pods: "250"`, namespace, namespace)
+
 	var yaml string
 	if mode == "prod" {
 		yaml = fmt.Sprintf(`apiVersion: networking.k8s.io/v1
@@ -741,10 +785,62 @@ spec:
         - ipBlock:
             cidr: 10.8.0.0/22
   egress:
-    - {}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - podSelector:
+            matchLabels:
+              app: nexus-challenge
+      ports:
+        - protocol: TCP
+        - protocol: UDP
   policyTypes:
     - Ingress
-    - Egress`, namespace)
+    - Egress
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: nexus-env-internet
+  namespace: %s
+  labels:
+    managed-by: nexus
+spec:
+  podSelector:
+    matchLabels:
+      app: nexus-challenge
+      nexus-role: env
+  egress:
+    - {}
+  policyTypes:
+    - Egress
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: nexus-challenge-internet
+  namespace: %s
+  labels:
+    managed-by: nexus
+spec:
+  podSelector:
+    matchLabels:
+      app: nexus-challenge
+      nexus-internet: "true"
+  egress:
+    - {}
+  policyTypes:
+    - Egress`, namespace, namespace, namespace)
 	} else {
 		yaml = fmt.Sprintf(`apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -765,7 +861,7 @@ spec:
     - Egress`, namespace)
 	}
 
-	cmd := fmt.Sprintf("sudo k3s kubectl apply -f - <<'EOF'\n%s\nEOF", yaml)
+	cmd := fmt.Sprintf("sudo k3s kubectl apply -f - <<'EOF'\n%s\n---\n%s\nEOF", quotaYAML, yaml)
 	out, err := RunCommand(cmd)
 	if err != nil {
 		return "", fmt.Errorf("failed to apply network policy: %w", err)

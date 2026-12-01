@@ -172,6 +172,10 @@ prompt NEXUS_PORT            "Engine HTTP port"         "8081"
 prompt NEXUS_NODE_AGENT_ADDR "Node agent gRPC address"  "localhost:50051"
 prompt NEXUS_K3S_NAMESPACE   "Kubernetes namespace"     "nexus-challenges"
 
+NEXUS_ENV_IMAGE="${NEXUS_ENV_IMAGE:-nexus-kali-slim:latest}"
+NEXUS_ARTIFACT_ROOT="${NEXUS_ARTIFACT_ROOT:-/var/lib/nexus/artifacts}"
+NEXUS_MAX_SESSIONS="${NEXUS_MAX_SESSIONS:-250}"
+
 # -- Redis backend ----------------------------------------
 echo ""
 echo -e "${BOLD}Redis backend:${NC}"
@@ -646,6 +650,9 @@ SyslogIdentifier=nexus-node-agent
 WantedBy=multi-user.target
 EOF
 
+mkdir -p "${NEXUS_ARTIFACT_ROOT}"
+chmod 755 "${NEXUS_ARTIFACT_ROOT}"
+
 cat > /etc/systemd/system/nexus-engine.service <<EOF
 [Unit]
 Description=Nexus Framework Engine
@@ -664,6 +671,9 @@ Environment=NEXUS_REGISTRY_URL=${NEXUS_REGISTRY_URL}
 Environment=NEXUS_NODE_AGENT_ADDR=${NEXUS_NODE_AGENT_ADDR}
 Environment=NEXUS_K3S_NAMESPACE=${NEXUS_K3S_NAMESPACE}
 Environment=NEXUS_NODE_AGENT_INSECURE=${NEXUS_INSECURE}
+Environment=NEXUS_ENV_IMAGE=${NEXUS_ENV_IMAGE}
+Environment=NEXUS_ARTIFACT_ROOT=${NEXUS_ARTIFACT_ROOT}
+Environment=NEXUS_MAX_SESSIONS=${NEXUS_MAX_SESSIONS}
 Environment=KUBECONFIG=/etc/rancher/k3s/k3s.yaml
 StandardOutput=journal
 SyslogIdentifier=nexus-engine
@@ -683,14 +693,22 @@ for svc in nexus-node-agent nexus-engine; do
   fi
 done
 
-# ─── Phase 9: Network Policies ──────────────────────────────────────────────────
-banner "Phase 9: Network Policies"
+# ─── Phase 9: Network Policies & Quotas ────────────────────────────────────────
+banner "Phase 9: Network Policies & Quotas"
 
-# Generate the policy inline so it's always correct regardless of whether the
-# external file is present or was accidentally left empty.
+if [[ -s "$SCRIPT_DIR/resource-quota.yaml" ]]; then
+  info "Applying LimitRange & ResourceQuota..."
+  sed "s/namespace: nexus-challenges/namespace: ${NEXUS_K3S_NAMESPACE}/g" "$SCRIPT_DIR/resource-quota.yaml" | k3s kubectl apply -f -
+  ok "Resource limits and pod quota applied"
+fi
+
 if [[ "$NEXUS_MODE" == "prod" ]]; then
-  info "Applying prod network policy (VPN-only ingress)..."
-  k3s kubectl apply -f - <<NPPROD
+  info "Applying prod network policies (VPN ingress + default-deny egress)..."
+  if [[ -s "$SCRIPT_DIR/network-policy-prod.yaml" ]]; then
+    sed "s/namespace: nexus-challenges/namespace: ${NEXUS_K3S_NAMESPACE}/g" "$SCRIPT_DIR/network-policy-prod.yaml" | k3s kubectl apply -f -
+    ok "Prod network policies applied from deploy/network-policy-prod.yaml"
+  else
+    k3s kubectl apply -f - <<NPPROD
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -708,12 +726,31 @@ spec:
         - ipBlock:
             cidr: 10.8.0.0/22
   egress:
-    - {}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - podSelector:
+            matchLabels:
+              app: nexus-challenge
+      ports:
+        - protocol: TCP
+        - protocol: UDP
   policyTypes:
     - Ingress
     - Egress
 NPPROD
-  ok "Prod network policy applied (WireGuard VPN ingress only)"
+    ok "Prod network policy applied (fallback)"
+  fi
 else
   info "Applying dev network policy (allow-all)..."
   k3s kubectl apply -f - <<NPDEV
