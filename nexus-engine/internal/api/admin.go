@@ -113,6 +113,11 @@ func (h *adminHandler) Config(c *gin.Context) {
 			"default_cpu_limit":    h.d.Cfg.Challenge.DefaultCPULimit,
 			"default_memory_limit": h.d.Cfg.Challenge.DefaultMemoryLimit,
 		},
+		"env": gin.H{
+			"image":         h.d.Cfg.GetEnvImage(),
+			"ttl_minutes":   h.d.Cfg.GetEnvTTLMinutes(),
+			"artifact_root": h.d.Cfg.GetArtifactRoot(),
+		},
 	})
 }
 
@@ -124,6 +129,8 @@ type UpdateConfigRequest struct {
 	MaxGlobalSessions  *int    `json:"max_global_sessions,omitempty"`
 	SpawnsPaused       *bool   `json:"spawns_paused,omitempty"`
 	MaxWorkers         *int    `json:"max_workers,omitempty"`
+	EnvTTLMinutes      *int    `json:"env_ttl_minutes,omitempty"`
+	EnvImage           *string `json:"env_image,omitempty"`
 }
 
 func (h *adminHandler) UpdateConfig(c *gin.Context) {
@@ -154,9 +161,15 @@ func (h *adminHandler) UpdateConfig(c *gin.Context) {
 	if req.MaxWorkers != nil {
 		h.d.Cfg.SetMaxWorkers(*req.MaxWorkers)
 	}
+	if req.EnvTTLMinutes != nil {
+		h.d.Cfg.SetEnvTTLMinutes(*req.EnvTTLMinutes)
+	}
+	if req.EnvImage != nil {
+		h.d.Cfg.SetEnvImage(*req.EnvImage)
+	}
 
 	// Persist to disk (in dev mode, warn if /etc/nexus/engine.env is absent/unwritable).
-	if err := h.d.Cfg.SaveToFile("/etc/nexus/engine.env"); err != nil {
+	if err := h.d.Cfg.SaveToFile(h.d.Cfg.GetConfigPath()); err != nil {
 		if h.d.Cfg.IsProd() {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to persist config: " + err.Error()})
 			return
@@ -172,6 +185,8 @@ func (h *adminHandler) UpdateConfig(c *gin.Context) {
 			"default_ttl_minutes":  h.d.Cfg.GetDefaultTTLMinutes(),
 			"max_per_user":         h.d.Cfg.GetMaxPerUser(),
 			"max_workers":          h.d.Cfg.GetMaxWorkers(),
+			"env_ttl_minutes":      h.d.Cfg.GetEnvTTLMinutes(),
+			"env_image":            h.d.Cfg.GetEnvImage(),
 		},
 	})
 }
@@ -265,9 +280,9 @@ func (h *adminHandler) TriggerReconcile(c *gin.Context) {
 		h.d.Controller.Touch(sess.ID, "manual_reconcile")
 	}
 	c.JSON(http.StatusOK, gin.H{
-		"message":       "reconcile triggered",
-		"sessions":      len(sessions),
-		"timestamp":     time.Now().UTC().Format(time.RFC3339),
+		"message":   "reconcile triggered",
+		"sessions":  len(sessions),
+		"timestamp": time.Now().UTC().Format(time.RFC3339),
 	})
 }
 

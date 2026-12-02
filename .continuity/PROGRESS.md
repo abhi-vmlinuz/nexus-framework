@@ -4,6 +4,11 @@ _Rewrite this file each session. Don't let it grow forever._
 
 ## Last known state
 
+2026-12-02: capacity-guard admin APIs on `feat/admin-capacity-apis` (MR !16,
+unmerged): `GET/PUT /api/v1/admin/cluster/quotas`, `PUT .../limitrange/:name`,
+env-pod settings in admin config, configurable `NEXUS_CONFIG_PATH`. 6 new
+tests, full suite passes.
+
 2026-12-01:
 - `main` is at `6824ed5` with **MR `!9`**, **MR `!10`**, **MR `!11`**, **MR `!12`**, **MR `!13`**, and **MR `!14`** all **MERGED**:
   - **MR `!9`**: per-challenge `internet_allowed` egress (`nexus-internet=true` + `nexus-challenge-internet`, **D-026**).
