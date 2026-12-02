@@ -111,6 +111,9 @@ func Register(r *gin.Engine, d Deps) {
 		admin.DELETE("/cluster/pods/:name", h.DeleteOrphanPod)
 		admin.GET("/cluster/nodes", h.GetClusterNodes)
 		admin.GET("/cluster/network-policies", h.GetNetworkPolicies)
+		admin.GET("/cluster/quotas", h.GetQuotas)
+		admin.PUT("/cluster/quotas/:name", h.UpdateQuota)
+		admin.PUT("/cluster/limitrange/:name", h.UpdateLimitRange)
 
 		// Admin VPN lifecycle & isolation sync
 		admin.DELETE("/vpn/:user_id", h.RevokeUserVPN)

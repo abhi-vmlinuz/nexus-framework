@@ -57,6 +57,10 @@ type Config struct {
 	// When empty, authentication is disabled (dev mode).
 	APIKey string
 
+	// ConfigPath is where admin config changes are persisted.
+	// Set via NEXUS_CONFIG_PATH (default /etc/nexus/engine.env).
+	ConfigPath string
+
 	// WSProxyAddr, when set, turns the engine into web-app mode: the session
 	// terminal endpoint proxies to another engine at this address (e.g.
 	// wss://nexus.example.com or ws://127.0.0.1:8082).
@@ -265,6 +269,7 @@ func Load() (*Config, error) {
 		Port:         getenv("NEXUS_PORT", "8081"),
 		APIKey:       os.Getenv("NEXUS_API_KEY"),
 		WSProxyAddr:  getenv("NEXUS_WS_PROXY_ADDR", ""),
+		ConfigPath:   getenv("NEXUS_CONFIG_PATH", "/etc/nexus/engine.env"),
 		RedisURL:     getenv("NEXUS_REDIS_URL", "redis://localhost:6379"),
 		K3sNamespace: getenv("NEXUS_K3S_NAMESPACE", "nexus-challenges"),
 		Registry: RegistryConfig{
@@ -360,6 +365,15 @@ func (c *Config) GetArtifactRoot() string {
 	return c.Env.ArtifactRoot
 }
 
+func (c *Config) GetConfigPath() string {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	if c.ConfigPath == "" {
+		return "/etc/nexus/engine.env"
+	}
+	return c.ConfigPath
+}
+
 func (c *Config) GetWSProxyAddr() string {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
@@ -402,6 +416,20 @@ func (c *Config) SetDefaultTTLMinutes(val int) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.Session.DefaultTTLMinutes = val
+}
+
+func (c *Config) SetEnvImage(val string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.Env.Image = val
+}
+
+func (c *Config) SetEnvTTLMinutes(val int) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if val > 0 {
+		c.Env.TTLMinutes = val
+	}
 }
 
 func (c *Config) SetMaxPerUser(val int) {

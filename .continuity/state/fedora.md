@@ -1,10 +1,14 @@
 # Auto state (machine-written; do not edit)
 - host: fedora
-- time: 2026-12-01T09:28:37Z
-- branch: chore/update-progress
+- time: 2026-12-02T17:35:38Z
+- branch: feat/admin-capacity-apis
 - head: 6824ed5 Merge branch 'feat/admin-atomic-ops' into 'main'
 ## Changed files (staged or unstaged)
-M  .continuity/PROGRESS.md
+M  nexus-engine/internal/api/admin.go
+M  nexus-engine/internal/api/cluster.go
+A  nexus-engine/internal/api/cluster_quotas_test.go
+M  nexus-engine/internal/api/routes.go
+M  nexus-engine/internal/config/config.go
 ?? analysis.zip
 ?? docs/nexus-telemetry-plan.md
 ?? docs/nexus-telemetry-plan.tex
