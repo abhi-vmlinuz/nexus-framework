@@ -110,6 +110,7 @@ func Register(r *gin.Engine, d Deps) {
 		admin.GET("/cluster/pods/:name/logs", h.GetPodLogs)
 		admin.DELETE("/cluster/pods/:name", h.DeleteOrphanPod)
 		admin.GET("/cluster/nodes", h.GetClusterNodes)
+		admin.GET("/cluster/images", h.GetClusterImages)
 		admin.GET("/cluster/network-policies", h.GetNetworkPolicies)
 		admin.GET("/cluster/quotas", h.GetQuotas)
 		admin.PUT("/cluster/quotas/:name", h.UpdateQuota)
