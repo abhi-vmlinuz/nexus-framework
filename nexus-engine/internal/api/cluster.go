@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"sort"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -169,6 +171,42 @@ func (h *adminHandler) GetNetworkPolicies(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, gin.H{"policies": result})
+}
+
+// GetClusterImages lists the image references kubelet reports on the nodes, so
+// an admin can pick an environment image that is actually present instead of
+// typing a reference that will fail to pull. Digest-only entries are skipped:
+// they are not usable as a runnable reference.
+func (h *adminHandler) GetClusterImages(c *gin.Context) {
+	images := []string{}
+	if h.d.K8s == nil {
+		c.JSON(http.StatusOK, gin.H{"images": images})
+		return
+	}
+
+	clientset := h.d.K8s.Clientset()
+	nodes, err := clientset.CoreV1().Nodes().List(context.Background(), metav1.ListOptions{})
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+
+	seen := map[string]bool{}
+	for _, n := range nodes.Items {
+		for _, img := range n.Status.Images {
+			for _, name := range img.Names {
+				if strings.Contains(name, "@sha256:") || strings.HasPrefix(name, "sha256:") {
+					continue
+				}
+				if !seen[name] {
+					seen[name] = true
+					images = append(images, name)
+				}
+			}
+		}
+	}
+	sort.Strings(images)
+	c.JSON(http.StatusOK, gin.H{"images": images})
 }
 
 // ─── Capacity guards (ResourceQuota / LimitRange) ────────────────────────────
