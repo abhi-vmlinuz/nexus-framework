@@ -4,32 +4,33 @@ _Rewrite this file each session. Don't let it grow forever._
 
 ## Last known state
 
-2026-12-02: capacity-guard admin APIs on `feat/admin-capacity-apis` (MR !16,
-unmerged): `GET/PUT /api/v1/admin/cluster/quotas`, `PUT .../limitrange/:name`,
-env-pod settings in admin config, configurable `NEXUS_CONFIG_PATH`. 6 new
-tests, full suite passes.
-
-2026-12-01:
-- `main` is at `6824ed5` with **MR `!9`**, **MR `!10`**, **MR `!11`**, **MR `!12`**, **MR `!13`**, and **MR `!14`** all **MERGED**:
-  - **MR `!9`**: per-challenge `internet_allowed` egress (`nexus-internet=true` + `nexus-challenge-internet`, **D-026**).
-  - **MR `!10` / `!11`**: idempotent WireGuard reconciliation (`StartVPNReconciler` 60s + startup), section-aware `wg0.conf` parser (`0600`), rotated/conflicting pubkey cleanup, mutex-cached `getServerPubKey`, `MTU = 1380`, `last_handshake_unix` + `handshake_age_seconds` in `/api/v1/vpn/status` (**D-027**).
-  - **MR `!12`**: hardened `deploy/setup.sh` and `nexus-installer/internal/installer.go` with AttackBox env vars, `/var/lib/nexus/artifacts`, `LimitRange`/`ResourceQuota` (`250` pods), 3-policy prod NetworkPolicy, and default-route `wg0` NAT interface detection (**D-028**).
-  - **MR `!13`**: ported T1 monitoring stack (`Prometheus` 30d/2GB retention, `node_exporter`, `kubectl-proxy`, `kube-state-metrics` `runAsNonRoot`, Grafana dashboard), buffered `events.jsonl` (1s/50-event batching), `session_type="env"|"challenge"` labels, `terminal_connected`/`terminal_disconnected` events, and `nexus_vpn_active_handshakes` + `vpn_handshake_seen` (**D-029**).
-  - **MR `!14`**: pure execution-plane admin atomic ops (`by-user`, `by-challenge`, `purge-all`, `?type=env|challenge`, pod logs/delete, admin VPN revoke/resync/reconcile, `max_global_sessions` + `spawns_paused` in `/api/v1/admin/config`).
-- `nexus-vm` (`192.168.122.125:8081`, `mode=dev`) has `wg0` (`51820`), `nexus-kali-slim:latest`, `kubectl-proxy`, `kube-state-metrics`, `nexus-prometheus` (`30d`), and `nexus-node-exporter` running; all 4 Prometheus scrape targets verified `up`. (Engine binary on `nexus-vm` needs rebuild/install from `6824ed5` to pick up **MR `!14`**.)
+2026-12-12: `main` is at `0b28584`. Merged since the last update:
+capacity-guard admin APIs (MR !16: `GET/PUT /api/v1/admin/cluster/quotas`,
+`PUT .../limitrange/:name`, env-pod settings in admin config) and node image
+listing (MR !18: `GET /api/v1/admin/cluster/images`). `feat/registry-inventory-api`
+(MR !17, real registry inventory) is still open.
+`nexus-vm` (192.168.122.125) runs a `main` engine build on single-node k3s with
+the local registry (`:5000`) and WireGuard (`wg0`, `:51820`). After its reboot
+on 2026-12-08, `wg0.conf` had an empty `[Peer]` block that stopped wg-quick, and
+the node agent needed `CAP_NET_RAW` on top of `CAP_NET_ADMIN` for ipset-based
+user isolation - both fixed on the VM.
 
 ## Current task
 
-- Goal: deploy `6824ed5` to `nexus-vm`, run E2E + `mode=prod` rehearsal before UI rewrite, 3x load test, and final runbook.
-- In scope (files/dirs): `.continuity/PROGRESS.md`, `nexus-vm` deployment & verification.
+- Goal: multi-node k3s on the college's 4 x 32 GB nodes for Euphoria
+  (29-30 January 2027, 200+ participants), then the 3x load test and runbook.
+- In scope (files/dirs): `.continuity/PROGRESS.md`, `nexus-vm` deployment,
+  multi-node deploy config.
 - Out of scope: web-app/user/grading logic (lives in `rlabz-ctf`).
-- Done when: `nexus-vm` runs `6824ed5`, E2E + `mode=prod` checks pass, 3x load test passes on event host specs, and final runbook + post-event DuckDB report script are ready.
+- Done when: the 4-node cluster serves the event stack, the load test passes,
+  and the runbook is ready.
 
 ## Next up
 
-1. Deploy `6824ed5` (`nexus-engine`) to `nexus-vm` and run `rlabz-ctf/deploy/e2e-verify.sh` + admin atomic ops smoke tests.
-2. Rehearse `mode=prod` on `nexus-vm` (`NEXUS_API_KEY`, mTLS, 3-policy NetworkPolicy, `LimitRange`/`ResourceQuota`).
-3. Run 3x peak load test once real event host specs are known, then finalize runbook + offline DuckDB/Python post-event report script.
+1. Multi-node k3s: `registries.yaml` mirror on every node, shared artifact
+   storage (NFS or sync), then join 4 x 32 GB nodes.
+2. Run the 3x peak load test on that hardware and write the runbook.
+3. Merge MR !17 (registry inventory) when reviewed.
 
 ## Private share (not in git)
 
