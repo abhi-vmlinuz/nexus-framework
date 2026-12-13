@@ -4,6 +4,8 @@ _Rewrite this file each session. Don't let it grow forever._
 
 ## Last known state
 
+- 2026-12-13 (deployed): nexus-vm now runs the rebuilt nexus-engine (v0.1.2 with D-030/D-031) and the prod network policies are applied (`nexus-env-internet` internet-only with cluster/VPN/link-local exclusions, `nexus-challenge-internet` created). Verified live: service active, /metrics 200, policy YAML shows the ipBlock exclusions, binary contains the per-user policy code.
+
 - 2026-12-13 (later): per-user network isolation (D-031): the engine now creates/deletes a `nexus-user-<id>` NetworkPolicy so one participant's AttackBox reaches only that participant's challenge pods on the pod network. Unit tests cover the name sanitisation and the same-user selectors.
 
 - 2026-12-13: AttackBox isolation hardening (D-030): pods get no service account token, seccomp RuntimeDefault, all capabilities dropped except NET_RAW (env) / NET_RAW+NET_BIND_SERVICE (challenge); env-pod egress is internet-only (cluster, VPN and link-local ranges excluded). Note: `deploy/kali-slim/Dockerfile` already installs nmap/dnsutils/netcat/sqlmap/gobuster/john - if nmap is missing on a box, that node is running a stale `nexus-kali-slim:latest` and needs a rebuild/load.
