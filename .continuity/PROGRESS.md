@@ -4,6 +4,8 @@ _Rewrite this file each session. Don't let it grow forever._
 
 ## Last known state
 
+- 2026-12-13: AttackBox isolation hardening (D-030): pods get no service account token, seccomp RuntimeDefault, all capabilities dropped except NET_RAW (env) / NET_RAW+NET_BIND_SERVICE (challenge); env-pod egress is internet-only (cluster, VPN and link-local ranges excluded). Note: `deploy/kali-slim/Dockerfile` already installs nmap/dnsutils/netcat/sqlmap/gobuster/john - if nmap is missing on a box, that node is running a stale `nexus-kali-slim:latest` and needs a rebuild/load.
+
 2026-12-12: `main` is at `0b28584`. Merged since the last update:
 capacity-guard admin APIs (MR !16: `GET/PUT /api/v1/admin/cluster/quotas`,
 `PUT .../limitrange/:name`, env-pod settings in admin config) and node image
@@ -38,7 +40,7 @@ user isolation - both fixed on the VM.
 
 ## Open questions / blockers
 
-- Real event host specs are unknown, so capacity math and 3x load test have no target yet.
+- Host specs confirmed (2026-12-12): 4 × 32 GB nodes. Capacity math and the 3x load test can target this.
 - `nexus-vm` Redis container (`nexus-redis`) runs with `appendonly no`; fresh installs via `setup.sh`/`nexus-installer` use `--appendonly yes --save "60 1000"`.
 
 ## Noticed, not touched

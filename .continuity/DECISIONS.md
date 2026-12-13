@@ -136,3 +136,10 @@ Append-only. Newest at the bottom. Don't edit old entries; supersede them with a
 - Over: per-write `fsync` on `events.jsonl`, 15d Prometheus retention, and building an in-app BI reporting UI before Dec 18-19.
 - Because: avoids disk I/O contention under 200-user load, preserves event TSDB blocks for 30 days for offline DuckDB/Python post-event reporting, and separates AttackBox vs. Challenge vs. active VPN adoption cleanly.
 - Revisit if: post-event reporting moves to a live warehouse or `events.jsonl` volume requires rotation.
+## D-030: AttackBox isolation - no API token, least privilege, internet-only egress
+- Date: 2026-12-13
+- Chose: (1) pods never mount a service account token (`automountServiceAccountToken: false`) and get no Service env vars (`enableServiceLinks: false`); (2) every container runs with seccomp `RuntimeDefault`, `allowPrivilegeEscalation: false` and `capabilities.drop: [ALL]`, re-adding only `NET_RAW` for the AttackBox (nmap SYN/UDP scans) and `NET_RAW` + `NET_BIND_SERVICE` for challenge containers; (3) the `nexus-env-internet` NetworkPolicy allows DNS and `0.0.0.0/0` with `except: [10.42.0.0/16, 10.43.0.0/16, 10.8.0.0/22, 169.254.0.0/16]`.
+- Over: leaving the default SA token mounted and `egress: - {}` for env pods, or forcing participants into a non-root user.
+- Because: root inside an ephemeral pod is expected for a CTF AttackBox, but root in the container must not become reach to the k3s API, Redis, the engine, other participants' pods or the node. The token would let a compromised box query the API; the open egress let it reach the control plane on the pod network; the WireGuard pool exclusion keeps one participant off another's VPN address even if the node-agent ipset rules fail.
+- Trade-off: the node's own LAN IP is not excluded (it is unknown per deployment), so the engine's :8081 stays reachable from a pod unless the deployment adds its subnet to the `except` list; apt and public tooling still work.
+- Revisit if: the event runs with a custom pod/service CIDR, or the engine moves off the node network.

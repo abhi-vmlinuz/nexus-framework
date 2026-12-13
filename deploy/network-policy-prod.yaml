@@ -62,15 +62,17 @@ spec:
 
 ---
 # AttackBox pods (nexus-role=env) get internet by default, challenge pods do
-# not. NetworkPolicies are additive, so this only widens the env pods — the
+# not. NetworkPolicies are additive, so this only widens the env pods - the
 # prod policy above stays default-deny for anything without the label.
+#
+# The AttackBox is root inside its pod and is expected to run arbitrary
+# tooling, so its egress is limited to the public internet: the cluster pod
+# and service networks, the WireGuard pool and the node's link-local/private
+# service addresses stay unreachable. Without this, a participant could talk
+# to the k3s API, Redis or the engine from inside their box.
 #
 # Applied from the same file, before or after nexus-prod-isolate, with:
 #   k3s kubectl apply -f deploy/network-policy-prod.yaml
-#
-# Blocking on someone to own a "browser needs outbound internet" rule for
-# event mode, and on permission-granting: today only the space of "give
-# everyone internet" exists, not "grant this one challenge internet".
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -84,7 +86,32 @@ spec:
       app: nexus-challenge
       nexus-role: env
   egress:
-    - {}
+    # DNS first, or nothing resolves and every tool fails for a reason that
+    # looks like the participant's mistake.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    # Public internet only.
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 10.42.0.0/16 # k3s pod network
+              - 10.43.0.0/16 # k3s service network (API, Redis, DNS services)
+              - 10.8.0.0/22 # WireGuard VPN pool (other participants)
+              - 169.254.0.0/16 # link-local (metadata, node services)
+      ports:
+        - protocol: TCP
+        - protocol: UDP
   policyTypes:
     - Egress
 ---

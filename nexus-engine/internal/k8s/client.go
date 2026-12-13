@@ -500,6 +500,17 @@ func (c *Client) SpawnPod(req SpawnRequest) (*PodInfo, error) {
 			RestartPolicy: corev1.RestartPolicyNever,
 			Containers:    podContainers,
 			Volumes:       podVolumes,
+			// These pods run participant-controlled code. They never need the
+			// Kubernetes API, so never hand them a service account token or
+			// inject Service environment variables.
+			AutomountServiceAccountToken: boolPtr(false),
+			EnableServiceLinks:           boolPtr(false),
+			// RuntimeDefault is the containerd seccomp profile: it blocks the
+			// dangerous syscalls a container escape would need while keeping
+			// normal tooling working.
+			SecurityContext: &corev1.PodSecurityContext{
+				SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault},
+			},
 		},
 	}
 
@@ -513,6 +524,25 @@ func (c *Client) SpawnPod(req SpawnRequest) (*PodInfo, error) {
 			pod.Spec.Containers[i].VolumeMounts = append(
 				pod.Spec.Containers[i].VolumeMounts, containerMounts...,
 			)
+		}
+	}
+
+	// Least privilege for every container. Root inside the pod is fine, but
+	// no capability beyond what the workload genuinely needs: the AttackBox
+	// keeps NET_RAW so nmap's SYN/UDP scans work, challenge containers keep
+	// NET_RAW and NET_BIND_SERVICE so ping-based challenges and low ports
+	// keep working.
+	for i := range pod.Spec.Containers {
+		caps := []corev1.Capability{"NET_RAW"}
+		if role != RoleEnv {
+			caps = append(caps, "NET_BIND_SERVICE")
+		}
+		pod.Spec.Containers[i].SecurityContext = &corev1.SecurityContext{
+			AllowPrivilegeEscalation: boolPtr(false),
+			Capabilities: &corev1.Capabilities{
+				Drop: []corev1.Capability{"ALL"},
+				Add:  caps,
+			},
 		}
 	}
 
@@ -781,3 +811,7 @@ func (c *Client) ReadHomeFile(ctx context.Context, sessionID, filename string) (
 	}
 	return stdout.Bytes(), nil
 }
+
+// boolPtr returns a pointer to v, for the optional pointer fields in the
+// Kubernetes API types.
+func boolPtr(v bool) *bool { return &v }
