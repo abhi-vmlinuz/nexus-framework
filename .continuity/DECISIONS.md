@@ -143,3 +143,19 @@ Append-only. Newest at the bottom. Don't edit old entries; supersede them with a
 - Because: root inside an ephemeral pod is expected for a CTF AttackBox, but root in the container must not become reach to the k3s API, Redis, the engine, other participants' pods or the node. The token would let a compromised box query the API; the open egress let it reach the control plane on the pod network; the WireGuard pool exclusion keeps one participant off another's VPN address even if the node-agent ipset rules fail.
 - Trade-off: the node's own LAN IP is not excluded (it is unknown per deployment), so the engine's :8081 stays reachable from a pod unless the deployment adds its subnet to the `except` list; apt and public tooling still work.
 - Revisit if: the event runs with a custom pod/service CIDR, or the engine moves off the node network.
+
+## D-031: Per-user NetworkPolicy ties a participant's pods together
+- Date: 2026-12-13
+- Chose: the engine creates one `nexus-user-<id>` NetworkPolicy per participant (ingress and egress to pods with the same `app=nexus-challenge, nexus-user-id=<id>` labels) when a pod spawns, and deletes it when that user has no pods left.
+- Over: relying on the static `nexus-prod-isolate` policy alone, which allows egress to every challenge pod and cannot express "same user as me".
+- Because: an AttackBox must reach the challenge pods spawned by the same participant (e.g. the webshell pings the challenge pod directly on the pod network) but must not reach another participant's pods. NetworkPolicy selectors are static, so the only way to express identity-scoped reachability is a policy generated per identity.
+- Trade-off: one extra Kubernetes object per active participant, and the engine needs NetworkPolicy RBAC (it runs with the k3s admin kubeconfig today). Sessions without a user id fall back to the static policies only.
+- Revisit if: the engine moves off cluster-admin, in which case its role must include networkpolicies in nexus-challenges.
+
+## D-032: The stack lives on nexus-vm for testing; passwordless sudo there is deliberate
+- Date: 2026-12-13
+- Facts: the whole Nexus stack (k3s, nexus-engine, nexus-node-agent, Redis, the local registry) currently runs on one VM: `ssh nexus-vm` (hostname `nexus-server`, 192.168.122.125). Passwordless sudo is enabled on that host so agents and operators can manage k3s, systemd units and images without prompts.
+- Chose: keep passwordless sudo and the single-VM layout for testing, and record it here so future agents know where the deployment is instead of enumerating the network, and do not "harden" it away.
+- Over: locking sudo down now and splitting services across hosts; that is the event deployment.
+- Because: the 4 x 32 GB college nodes are not in use yet. Once they are, the stack moves there and this becomes a dev/staging box; the event host should not rely on passwordless sudo from an agent account.
+- Revisit if: the stack is migrated to the 4-node cluster (update this entry with the new addresses), or the VM becomes participant-reachable.
