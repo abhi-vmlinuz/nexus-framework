@@ -4,7 +4,7 @@ _Rewrite this file each session. Don't let it grow forever._
 
 ## Last known state
 
-- 2026-12-13 (latest): AttackBox image fix: nmap file capabilities stripped in deploy/kali-slim/Dockerfile (D-034) - a pod that keeps only NET_RAW could not execve the capped binary. Needs an image rebuild + rollout. Pod CIDR capacity: node keeps 10.42.0.0/24 (~254 IPs). k3s v1.35 exposes no node-cidr-mask-size flag (the cloud-controller-manager rejects it and the server exits), so the /22 idea was reverted - capacity for the event comes from running multiple nodes (4 x /24 = ~1000 pod IPs).
+- 2026-12-13 (latest): AttackBox image fix: nmap file capabilities stripped in deploy/kali-slim/Dockerfile (D-034) - a pod that keeps only NET_RAW could not execve the capped binary. Image rebuilt and imported into nexus-vm containerd (sha256:1a2494f9…) - verified in a pod with the AttackBox security context: nmap SYN scan works. Pod CIDR capacity: node keeps 10.42.0.0/24 (~254 IPs). k3s v1.35 exposes no node-cidr-mask-size flag (the cloud-controller-manager rejects it and the server exits), so the /22 idea was reverted - capacity for the event comes from running multiple nodes (4 x /24 = ~1000 pod IPs).
 
 - 2026-12-13 (deployed): nexus-vm now runs the rebuilt nexus-engine (v0.1.2 with D-030/D-031) and the prod network policies are applied (`nexus-env-internet` internet-only with cluster/VPN/link-local exclusions, `nexus-challenge-internet` created). Verified live: service active, /metrics 200, policy YAML shows the ipBlock exclusions, binary contains the per-user policy code.
 
