@@ -167,3 +167,10 @@ Append-only. Newest at the bottom. Don't edit old entries; supersede them with a
 - Because: egress is evaluated on the sender, so restricting it cannot be bypassed by a mark leak from elsewhere; it also keeps a compromised box from sending anything to another participant's pod in the first place.
 - Trade-off: pack sidecars that need pod-to-pod (not localhost) traffic depend on the per-user policy existing, i.e. on a non-empty user id.
 - Revisit if: the cluster becomes multi-node (kube-router then evaluates each side on its own node) or moves to a CNI with per-pod policy namespaces.
+
+## D-034: Strip nmap's file capabilities in the AttackBox image
+
+- Decision: `deploy/kali-slim/Dockerfile` runs `setcap -r /usr/lib/nmap/nmap` after installing the tools.
+- Why: Kali ships nmap with file capabilities (`cap_net_bind_service,cap_net_admin,cap_net_raw=eip`). The pod drops ALL and keeps only NET_RAW, and Linux refuses to execve a file whose file capabilities are not all in the bounding set - `nmap` failed with "Operation not permitted" even though raw sockets worked. The shell already runs as root with NET_RAW, so the file capabilities add nothing.
+- Alternatives rejected: adding NET_ADMIN/NET_BIND_SERVICE to env pods (widens privileges for no functional gain).
+- Note: other tools (binwalk, exiftool, ...) are unaffected - they carry no file capabilities - but they must be installed in the image to exist at all.

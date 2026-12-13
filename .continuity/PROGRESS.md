@@ -4,6 +4,8 @@ _Rewrite this file each session. Don't let it grow forever._
 
 ## Last known state
 
+- 2026-12-13 (latest): AttackBox image fix: nmap file capabilities stripped in deploy/kali-slim/Dockerfile (D-034) - a pod that keeps only NET_RAW could not execve the capped binary. Needs an image rebuild + rollout. Pod CIDR capacity: node keeps 10.42.0.0/24 today (~254 IPs); /22 per node configured via node-cidr-mask-size for the event cluster (takes effect on k3s restart + node re-registration).
+
 - 2026-12-13 (deployed): nexus-vm now runs the rebuilt nexus-engine (v0.1.2 with D-030/D-031) and the prod network policies are applied (`nexus-env-internet` internet-only with cluster/VPN/link-local exclusions, `nexus-challenge-internet` created). Verified live: service active, /metrics 200, policy YAML shows the ipBlock exclusions, binary contains the per-user policy code.
 
 - 2026-12-13 (later): per-user network isolation (D-031): the engine now creates/deletes a `nexus-user-<id>` NetworkPolicy so one participant's AttackBox reaches only that participant's challenge pods on the pod network. Unit tests cover the name sanitisation and the same-user selectors.

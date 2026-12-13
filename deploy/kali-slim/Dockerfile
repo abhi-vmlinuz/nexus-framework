@@ -33,6 +33,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     john \
     && rm -rf /var/lib/apt/lists/*
 
+# nmap ships with file capabilities (cap_net_admin, cap_net_bind_service,
+# cap_net_raw). Nexus pods drop everything but NET_RAW, and Linux refuses
+# to execve a file whose file capabilities are not all in the bounding set
+# (EPERM). The shell already runs as root with NET_RAW, so strip them.
+RUN setcap -r /usr/lib/nmap/nmap
+
 RUN useradd -m -s /bin/bash kali && mkdir -p /workspace && chown kali:kali /workspace
 WORKDIR /workspace
 
