@@ -1,5 +1,7 @@
 package k8s
 
+import "strings"
+
 import "testing"
 
 func TestNormalizeRole(t *testing.T) {
@@ -87,5 +89,38 @@ func TestBuildPodVolumesEmpty(t *testing.T) {
 	vols, mounts, err := buildPodVolumes(nil)
 	if err != nil || vols != nil || mounts != nil {
 		t.Errorf("empty input: got %v %v %v", vols, mounts, err)
+	}
+}
+
+func TestUserPolicyName(t *testing.T) {
+	cases := []struct{ in, want string }{
+		{"", "nexus-user-"},
+		{"usr_mock_8821", "nexus-user-usr-mock-8821"},
+		{"ADMIN", "nexus-user-admin"},
+		{"--weird--id--", "nexus-user-weird--id"},
+		{strings.Repeat("a", 60), "nexus-user-" + strings.Repeat("a", 40)},
+	}
+	for _, tc := range cases {
+		if got := userPolicyName(tc.in); got != tc.want {
+			t.Errorf("userPolicyName(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}
+
+func TestUserPolicyIsolatesOneParticipant(t *testing.T) {
+	p := userPolicy("nexus-challenges", "user-1")
+	if p.Name != "nexus-user-user-1" || p.Namespace != "nexus-challenges" {
+		t.Fatalf("unexpected identity: %s/%s", p.Namespace, p.Name)
+	}
+	if p.Spec.PodSelector.MatchLabels[labelUserID] != "user-1" {
+		t.Fatalf("policy does not select the user's pods: %+v", p.Spec.PodSelector)
+	}
+	if len(p.Spec.Ingress) != 1 || len(p.Spec.Egress) != 1 {
+		t.Fatalf("want one ingress and one egress rule, got %d/%d", len(p.Spec.Ingress), len(p.Spec.Egress))
+	}
+	in := p.Spec.Ingress[0].From[0].PodSelector.MatchLabels
+	out := p.Spec.Egress[0].To[0].PodSelector.MatchLabels
+	if in[labelUserID] != "user-1" || out[labelUserID] != "user-1" {
+		t.Fatalf("peers are not limited to the same user: in=%v out=%v", in, out)
 	}
 }

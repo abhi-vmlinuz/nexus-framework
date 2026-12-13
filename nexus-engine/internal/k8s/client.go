@@ -15,6 +15,7 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	networkingv1 "k8s.io/api/networking/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -556,6 +557,15 @@ func (c *Client) SpawnPod(req SpawnRequest) (*PodInfo, error) {
 		return nil, fmt.Errorf("create pod: %w", err)
 	}
 
+	// Per-user network isolation: a participant's pods may reach each
+	// other, and nothing else may reach them over the pod network.
+	if req.UserID != "" {
+		if err := c.ensureUserPolicy(ctx, req.UserID); err != nil {
+			_ = c.clientset.CoreV1().Pods(c.namespace).Delete(ctx, podName, metav1.DeleteOptions{})
+			return nil, fmt.Errorf("ensure network policy for user: %w", err)
+		}
+	}
+
 	// Wait up to 90s for pod IP.
 	for i := 0; i < 90; i++ {
 		p, err := c.clientset.CoreV1().Pods(c.namespace).Get(ctx, podName, metav1.GetOptions{})
@@ -585,9 +595,13 @@ func (c *Client) TerminatePod(sessionID string) error {
 	ctx, cancel := k8sCtx()
 	defer cancel()
 	podName := podNamePrefix + sessionID
+	userID := c.podUserID(ctx, podName)
 	err := c.clientset.CoreV1().Pods(c.namespace).Delete(ctx, podName, metav1.DeleteOptions{})
 	if err != nil && !isNotFound(err) {
 		return fmt.Errorf("delete pod %s: %w", podName, err)
+	}
+	if userID != "" {
+		c.releaseUserPolicy(ctx, userID)
 	}
 	return nil
 }
@@ -624,9 +638,13 @@ func (c *Client) DeletePodByName(podName string) error {
 	}
 	ctx, cancel := k8sCtx()
 	defer cancel()
+	userID := c.podUserID(ctx, podName)
 	err := c.clientset.CoreV1().Pods(c.namespace).Delete(ctx, podName, metav1.DeleteOptions{})
 	if err != nil && !isNotFound(err) {
 		return fmt.Errorf("delete pod %s: %w", podName, err)
+	}
+	if userID != "" {
+		c.releaseUserPolicy(ctx, userID)
 	}
 	return nil
 }
@@ -815,3 +833,88 @@ func (c *Client) ReadHomeFile(ctx context.Context, sessionID, filename string) (
 // boolPtr returns a pointer to v, for the optional pointer fields in the
 // Kubernetes API types.
 func boolPtr(v bool) *bool { return &v }
+
+// userPolicyName returns a DNS-1123 safe NetworkPolicy name for a user id.
+func userPolicyName(userID string) string {
+	var b strings.Builder
+	for _, r := range strings.ToLower(userID) {
+		switch {
+		case r >= 'a' && r <= 'z', r >= '0' && r <= '9', r == '-':
+			b.WriteRune(r)
+		default:
+			b.WriteRune('-')
+		}
+	}
+	name := strings.Trim(b.String(), "-")
+	if len(name) > 40 {
+		name = name[:40]
+	}
+	return "nexus-user-" + name
+}
+
+// podUserID reads the nexus-user-id label of a pod, or "" when it is absent.
+func (c *Client) podUserID(ctx context.Context, podName string) string {
+	pod, err := c.clientset.CoreV1().Pods(c.namespace).Get(ctx, podName, metav1.GetOptions{})
+	if err != nil {
+		return ""
+	}
+	return pod.Labels[labelUserID]
+}
+
+// ensureUserPolicy creates (idempotently) the NetworkPolicy that lets one
+// participant's pods talk to each other and to nothing else on the pod
+// network. Combined with the cluster-wide policies in deploy/, another
+// participant's AttackBox cannot reach this participant's challenge pods.
+func (c *Client) ensureUserPolicy(ctx context.Context, userID string) error {
+	_, err := c.clientset.NetworkingV1().NetworkPolicies(c.namespace).Create(ctx, userPolicy(c.namespace, userID), metav1.CreateOptions{})
+	if apierrors.IsAlreadyExists(err) {
+		return nil
+	}
+	return err
+}
+
+// userPolicy is the NetworkPolicy for one participant: its pods reach each
+// other on the pod network and nothing else reaches them from it.
+func userPolicy(namespace, userID string) *networkingv1.NetworkPolicy {
+	peer := networkingv1.NetworkPolicyPeer{
+		PodSelector: &metav1.LabelSelector{MatchLabels: map[string]string{
+			labelApp: labelAppValue, labelUserID: userID,
+		}},
+	}
+	return &networkingv1.NetworkPolicy{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      userPolicyName(userID),
+			Namespace: namespace,
+			Labels: map[string]string{
+				labelApp:     labelAppValue,
+				labelUserID:  userID,
+				"managed-by": "nexus",
+			},
+		},
+		Spec: networkingv1.NetworkPolicySpec{
+			PodSelector: metav1.LabelSelector{MatchLabels: map[string]string{
+				labelApp: labelAppValue, labelUserID: userID,
+			}},
+			PolicyTypes: []networkingv1.PolicyType{
+				networkingv1.PolicyTypeIngress, networkingv1.PolicyTypeEgress,
+			},
+			Ingress: []networkingv1.NetworkPolicyIngressRule{{From: []networkingv1.NetworkPolicyPeer{peer}}},
+			Egress:  []networkingv1.NetworkPolicyEgressRule{{To: []networkingv1.NetworkPolicyPeer{peer}}},
+		},
+	}
+}
+
+// releaseUserPolicy deletes the per-user NetworkPolicy once the user has no
+// pods left.
+func (c *Client) releaseUserPolicy(ctx context.Context, userID string) {
+	pods, err := c.clientset.CoreV1().Pods(c.namespace).List(ctx, metav1.ListOptions{
+		LabelSelector: labelUserID + "=" + userID,
+	})
+	if err != nil || len(pods.Items) > 0 {
+		return
+	}
+	err = c.clientset.NetworkingV1().NetworkPolicies(c.namespace).Delete(ctx, userPolicyName(userID), metav1.DeleteOptions{})
+	if err != nil && !isNotFound(err) {
+		log.Printf("delete network policy for user %s: %v", userID, err)
+	}
+}

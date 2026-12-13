@@ -4,6 +4,8 @@ _Rewrite this file each session. Don't let it grow forever._
 
 ## Last known state
 
+- 2026-12-13 (later): per-user network isolation (D-031): the engine now creates/deletes a `nexus-user-<id>` NetworkPolicy so one participant's AttackBox reaches only that participant's challenge pods on the pod network. Unit tests cover the name sanitisation and the same-user selectors.
+
 - 2026-12-13: AttackBox isolation hardening (D-030): pods get no service account token, seccomp RuntimeDefault, all capabilities dropped except NET_RAW (env) / NET_RAW+NET_BIND_SERVICE (challenge); env-pod egress is internet-only (cluster, VPN and link-local ranges excluded). Note: `deploy/kali-slim/Dockerfile` already installs nmap/dnsutils/netcat/sqlmap/gobuster/john - if nmap is missing on a box, that node is running a stale `nexus-kali-slim:latest` and needs a rebuild/load.
 
 2026-12-12: `main` is at `0b28584`. Merged since the last update:
