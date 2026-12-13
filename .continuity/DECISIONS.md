@@ -159,3 +159,11 @@ Append-only. Newest at the bottom. Don't edit old entries; supersede them with a
 - Over: locking sudo down now and splitting services across hosts; that is the event deployment.
 - Because: the 4 x 32 GB college nodes are not in use yet. Once they are, the stack moves there and this becomes a dev/staging box; the event host should not rely on passwordless sudo from an agent account.
 - Revisit if: the stack is migrated to the 4-node cluster (update this entry with the new addresses), or the VM becomes participant-reachable.
+
+## D-033: On one node, egress policies are the isolation gate, not ingress
+- Date: 2026-12-13
+- Finding: kube-router evaluates the source pod's egress chain and the destination pod's ingress chain in the same forwarding pass. A `MARK accept` set by any source-side egress rule survives into the destination's chain, whose final `REJECT` only fires when the mark is unset. So a broad egress allow (the old same-selector rule in `nexus-prod-isolate`) effectively disabled cross-pod ingress isolation on the single-node test VM. Verified with iptables counters: the REJECT rule stayed at 0 packets while the policy accept mark was set.
+- Chose: remove the broad same-selector egress rule from `nexus-prod-isolate`, keep only DNS there, and rely on the per-user policy (D-031) plus internet-except-cluster egress for legitimate traffic. Re-verified on the VM: same-user pod reachable, cross-user refused (REJECT), internet still 200.
+- Because: egress is evaluated on the sender, so restricting it cannot be bypassed by a mark leak from elsewhere; it also keeps a compromised box from sending anything to another participant's pod in the first place.
+- Trade-off: pack sidecars that need pod-to-pod (not localhost) traffic depend on the per-user policy existing, i.e. on a non-empty user id.
+- Revisit if: the cluster becomes multi-node (kube-router then evaluates each side on its own node) or moves to a CNI with per-pod policy namespaces.

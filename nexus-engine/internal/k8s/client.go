@@ -910,8 +910,15 @@ func (c *Client) releaseUserPolicy(ctx context.Context, userID string) {
 	pods, err := c.clientset.CoreV1().Pods(c.namespace).List(ctx, metav1.ListOptions{
 		LabelSelector: labelUserID + "=" + userID,
 	})
-	if err != nil || len(pods.Items) > 0 {
+	if err != nil {
 		return
+	}
+	for _, pod := range pods.Items {
+		// A pod that is still terminating will be gone shortly; keeping the
+		// policy until then would leak one policy per user forever.
+		if pod.DeletionTimestamp == nil {
+			return
+		}
 	}
 	err = c.clientset.NetworkingV1().NetworkPolicies(c.namespace).Delete(ctx, userPolicyName(userID), metav1.DeleteOptions{})
 	if err != nil && !isNotFound(err) {

@@ -46,16 +46,12 @@ spec:
           port: 53
         - protocol: TCP
           port: 53
-    # Same-selector egress: a multi-container challenge pack has to talk to its
-    # own sidecars. Without this a pack's second container cannot reach the
-    # first and the challenge looks broken for reasons no participant can see.
-    - to:
-        - podSelector:
-            matchLabels:
-              app: nexus-challenge
-      ports:
-        - protocol: TCP
-        - protocol: UDP
+    # No broad same-selector egress here: on a single node kube-router runs the
+    # source pod's egress chain and the destination pod's ingress chain in the
+    # same forwarding pass, and a mark set by an egress accept satisfies the
+    # ingress chain's reject rule - so a wide egress rule defeats ingress
+    # isolation. Same-user pod traffic (multi-container packs included) is
+    # allowed by the per-user policy the engine creates (D-031).
   policyTypes:
     - Ingress
     - Egress
