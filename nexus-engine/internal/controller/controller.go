@@ -384,6 +384,11 @@ func (c *Controller) reconcileTerminal(sess state.Session) error {
 				}
 			}
 		}
+	}
+
+	// Grant bookkeeping is engine-local: drop it even when the agent was
+	// unreachable (or nil), or the record leaks forever.
+	if sess.PodIP != "" {
 		c.store.DeleteGrant(sess.PodIP)
 	}
 

@@ -533,6 +533,9 @@ func terminateSessionRecord(d Deps, sess state.Session) {
 				log.Printf("session %s: RevokeUserIsolation failed (non-fatal): %v", id, err)
 			}
 		}
+	}
+	// Engine-local bookkeeping: drop the grant even without a node agent.
+	if sess.PodIP != "" {
 		d.Store.DeleteGrant(sess.PodIP)
 	}
 
