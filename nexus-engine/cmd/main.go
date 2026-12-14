@@ -36,6 +36,11 @@ func main() {
 	if err != nil {
 		log.Fatalf("config: %v", err)
 	}
+	// Never serve the API unauthenticated by accident: generate and persist a
+	// key when the environment has none (prod mode fails hard if it can't).
+	if err := cfg.EnsureAPIKey(); err != nil {
+		log.Fatalf("api key: %v", err)
+	}
 	log.Printf("mode=%s port=%s registry=%s node_agent=%s",
 		cfg.Mode, cfg.Port, cfg.Registry.URL, cfg.NodeAgent.Addr)
 
