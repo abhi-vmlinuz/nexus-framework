@@ -4,6 +4,8 @@ _Rewrite this file each session. Don't let it grow forever._
 
 ## Last known state
 
+- 2026-12-14 (prod-mode readiness, this session): mTLS is live on nexus-vm - CA + agent server cert (SAN localhost/127.0.0.1) + engine client cert in /etc/nexus, agent `NODE_AGENT_INSECURE=false`, engine `NEXUS_NODE_AGENT_INSECURE=false`, cluster health reports node_agent healthy. Gotcha: systemd `EnvironmentFile=` overrides drop-in `Environment=`, so insecure had to be flipped in engine.env itself. Redis was migrated from an anonymous-volume container to `/var/lib/nexus/redis` with `--appendonly yes`; all 45 keys restored (the old volume `bed6187f` is kept as a backup). Monitoring now runs on the VM: kubectl proxy unit, kube-state-metrics, Prometheus (30d/2GB) and node_exporter; all four scrape targets up. Grafana is not deployed because deploy/monitoring lacks its provisioning files. Installer hardened against real-host failures (D-035), `go build`/`go vet` green. Engine is still in dev mode; next: flip NEXUS_MODE=prod, restart, run the e2e session.
+
 - 2026-12-13 (latest): AttackBox image fix: nmap file capabilities stripped in deploy/kali-slim/Dockerfile (D-034) - a pod that keeps only NET_RAW could not execve the capped binary. Image rebuilt and imported into nexus-vm containerd (sha256:1a2494f9…) - verified in a pod with the AttackBox security context: nmap SYN scan works. Pod CIDR capacity: node keeps 10.42.0.0/24 (~254 IPs). k3s v1.35 exposes no node-cidr-mask-size flag (the cloud-controller-manager rejects it and the server exits), so the /22 idea was reverted - capacity for the event comes from running multiple nodes (4 x /24 = ~1000 pod IPs).
 
 - 2026-12-13 (deployed): nexus-vm now runs the rebuilt nexus-engine (v0.1.2 with D-030/D-031) and the prod network policies are applied (`nexus-env-internet` internet-only with cluster/VPN/link-local exclusions, `nexus-challenge-internet` created). Verified live: service active, /metrics 200, policy YAML shows the ipBlock exclusions, binary contains the per-user policy code.
@@ -38,6 +40,9 @@ user isolation - both fixed on the VM.
 - Done when: an e2e challenge session + AttackBox + terminal runs on
   `nexus-vm` in prod mode, telemetry exports, and no grants/IPs/peers leak
   after termination.
+- Status 2026-12-14: mTLS, persistent Redis, monitoring and installer
+  hardening are done; remaining: flip `NEXUS_MODE=prod` on nexus-vm, restart,
+  and run the e2e session + cleanup check.
 - Next after this: multi-node k3s on the college's 4 x 32 GB nodes for
   Euphoria (29-30 January 2027, 200+ participants), then the 3x load test and
   runbook.

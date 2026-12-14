@@ -174,3 +174,13 @@ Append-only. Newest at the bottom. Don't edit old entries; supersede them with a
 - Why: Kali ships nmap with file capabilities (`cap_net_bind_service,cap_net_admin,cap_net_raw=eip`). The pod drops ALL and keeps only NET_RAW, and Linux refuses to execve a file whose file capabilities are not all in the bounding set - `nmap` failed with "Operation not permitted" even though raw sockets worked. The shell already runs as root with NET_RAW, so the file capabilities add nothing.
 - Alternatives rejected: adding NET_ADMIN/NET_BIND_SERVICE to env pods (widens privileges for no functional gain).
 - Note: other tools (binwalk, exiftool, ...) are unaffected - they carry no file capabilities - but they must be installed in the image to exist at all.
+
+
+## D-035: The installer is hardened to match setup.sh and fail loudly
+
+- Date: 2026-12-14
+- Finding: an installer run on the VM left real gaps behind: k3s installed without sudo and with no wait for the API or node Ready; the containerd socket perms reverted on every k3s restart; the local registry had no data volume and no `/etc/rancher/k3s/registries.yaml`, so containerd would try HTTPS against a plain-HTTP registry; Redis bound to all interfaces; mTLS certs were regenerated on every run, the server cert had no `IP:127.0.0.1` SAN (the engine dials localhost) and the client cert had no clientAuth EKU; the node agent lacked `CAP_NET_RAW`; the prod network policy allowed env pods all egress (regressing D-030/D-033); `engine.env` was rewritten with a rotated API key on every re-install run as a non-root user; the install log was world-readable and contained registry passwords.
+- Chose: fix each of these in the installer, including idempotent mTLS that keeps an existing CA, a loopback-only Redis with a PING wait, a running-only registry check with a data volume, and preserving `engine.env` keys the installer does not manage (e.g. `NEXUS_WG_ENDPOINT`).
+- Because: the installer is what runs on the actual event nodes, and every one of these failures is silent or only shows up hours later; the TUI hides it until the end.
+- Trade-off: the installer still has no unit tests (it is mostly shell orchestration); the gate is `go build ./...`, `go vet ./...` and a re-run on the VM.
+- Revisit if: setup.sh and the installer drift again - they must stay at parity, or one of the two should be deleted.
