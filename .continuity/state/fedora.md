@@ -1,14 +1,15 @@
 # Auto state (machine-written; do not edit)
 - host: fedora
-- time: 2026-12-13T12:36:22Z
+- time: 2026-12-14T02:36:21Z
 - branch: main
-- head: b842c06 docs(continuity): /22 per node is not supported by this k3s version
+- head: dc7dc78 docs(continuity): nmap-capped image rebuilt and rolled out on nexus-vm
 ## Changed files (staged or unstaged)
-M  .continuity/PROGRESS.md
+M  README.md
 ?? analysis.zip
 ?? docs/nexus-telemetry-plan.md
 ?? docs/nexus-telemetry-plan.tex
 ## Recent commits
+dc7dc78 docs(continuity): nmap-capped image rebuilt and rolled out on nexus-vm
 b842c06 docs(continuity): /22 per node is not supported by this k3s version
 bd3d752 fix(attackbox): strip nmap file capabilities in the slim image
 511988c fix(security): make egress the isolation gate and clean up user policies
@@ -16,4 +17,3 @@ bd3d752 fix(attackbox): strip nmap file capabilities in the slim image
 801b690 docs(continuity): record nexus-vm as the current deployment host (D-032)
 db33edc feat(security): per-user network policy for AttackBox isolation
 ff58a1e feat(security): isolate AttackBox pods from the cluster and each other
-f493972 Merge branch 'chore/update-progress-2026-12-12' into 'main'

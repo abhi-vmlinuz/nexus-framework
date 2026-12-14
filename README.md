@@ -21,6 +21,7 @@
 - [Uninstalling](#uninstalling)
 - [Project Structure](#project-structure)
 - [Development](#development)
+- [Git hooks](#git-hooks-development)
 
 ---
 
@@ -613,6 +614,29 @@ See [`docs/runbook.md`](docs/runbook.md) for pre-flight checklists, Redis backup
 
 Facing issues with service permissions, SELinux, or loopback connectivity? 
 Check our [Debugging Guide](DEBUGGING.md) for solutions to common setup hurdles.
+
+## Git hooks (development)
+
+Commits pass through shared hooks stored outside the repo (`~/.config/git/hooks`):
+
+- `commit-msg` appends `Co-authored-by:` trailers for both accounts when they're missing.
+- `pre-commit` runs `.continuity/continuity.sh pre-commit` when `.continuity/` exists (frozen/stable path checks plus a state snapshot); without it, the pre-commit is a no-op.
+
+Opt in once per clone — fish:
+
+```fish
+hooks-on
+```
+
+or without fish:
+
+```sh
+git config core.hooksPath ~/.config/git/hooks
+```
+
+Turn it off with `hooks-off` (or `git config --unset core.hooksPath`). The setting is per-clone and isn't cloned with the repo, so a fresh clone needs it again. Set it per repo only — never globally, so hooks fire only where you opt in.
+
+---
 
 ## License
 
