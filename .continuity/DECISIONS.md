@@ -184,3 +184,15 @@ Append-only. Newest at the bottom. Don't edit old entries; supersede them with a
 - Because: the installer is what runs on the actual event nodes, and every one of these failures is silent or only shows up hours later; the TUI hides it until the end.
 - Trade-off: the installer still has no unit tests (it is mostly shell orchestration); the gate is `go build ./...`, `go vet ./...` and a re-run on the VM.
 - Revisit if: setup.sh and the installer drift again - they must stay at parity, or one of the two should be deleted.
+
+## D-036: AttackBox egress excludes every private range, and grants survive until revoked
+
+- Date: 2026-12-14
+- Finding: the isolation matrix on `nexus-vm` showed an AttackBox reaching the k3s API at `10.43.0.1:443` even though `nexus-env-internet` excluded `10.43.0.0/16`. A Service IP is DNAT-ed by kube-proxy to the node's real address (`192.168.122.125:6443`), and egress policy is evaluated after that, so excluding only the k3s subnets left the node reachable.
+- Also found: an ipset entry for a dead pod survived a terminate while the node agent was down; a reused pod IP would then be reachable from the previous user's box.
+- Chose: exclude `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16` and `169.254.0.0/16` in the env-pod egress rule (public internet only), and keep a grant record until `RevokePodAccess` succeeds. The controller retries/prunes grants whose session record or pod is gone, at startup and every 5 minutes.
+- Over: excluding only the k3s subnets, and deleting the grant unconditionally.
+- Because: policies must be written against the post-DNAT destination, and retrying is the only way to heal an ipset entry once the agent was unreachable at revoke time.
+- Verified on `nexus-vm`: `10.43.0.1:443` and `192.168.122.125:6443` are now BLOCKED from an AttackBox while `example.com` still returns 200; a grant left by an agent-down terminate was pruned on engine restart and its ipset entry disappeared.
+- Trade-off: a grant record can persist while the agent is down (intended retry state). The frozen nodeagent proto has no ipset-listing RPC, so an entry with no grant record cannot be reconciled by the engine.
+- Revisit if: the nodeagent proto gains a listing/prune RPC.

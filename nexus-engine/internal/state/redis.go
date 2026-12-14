@@ -535,6 +535,24 @@ func (s *Store) DeleteGrant(podIP string) error {
 	return s.client.Del(s.ctx, fmt.Sprintf("grant:pod:%s", podIP)).Err()
 }
 
+// ListGrants returns every stored network grant. The reconciler uses it to
+// retry revokes for pods that no longer exist.
+func (s *Store) ListGrants() ([]GrantRecord, error) {
+	var out []GrantRecord
+	iter := s.client.Scan(s.ctx, 0, "grant:pod:*", 100).Iterator()
+	for iter.Next(s.ctx) {
+		data, err := s.client.Get(s.ctx, iter.Val()).Result()
+		if err != nil {
+			continue
+		}
+		var g GrantRecord
+		if json.Unmarshal([]byte(data), &g) == nil {
+			out = append(out, g)
+		}
+	}
+	return out, iter.Err()
+}
+
 // ─── VPN operations ───────────────────────────────────────────────────────────
 
 // VPNConfig holds the per-user WireGuard configuration stored in Redis.

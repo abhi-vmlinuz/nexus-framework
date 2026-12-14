@@ -100,10 +100,16 @@ spec:
     - to:
         - ipBlock:
             cidr: 0.0.0.0/0
+            # Every private range, not just the k3s ones: a Service IP is
+            # DNAT'd to the node's real address before the egress policy is
+            # evaluated, so excluding only 10.43.0.0/16 still let an AttackBox
+            # reach the API server on 10.43.0.1:443 when the node was on a
+            # different private subnet. 10.0.0.0/8 covers the pod/service
+            # networks and the VPN pool as well.
             except:
-              - 10.42.0.0/16 # k3s pod network
-              - 10.43.0.0/16 # k3s service network (API, Redis, DNS services)
-              - 10.8.0.0/22 # WireGuard VPN pool (other participants)
+              - 10.0.0.0/8
+              - 172.16.0.0/12
+              - 192.168.0.0/16
               - 169.254.0.0/16 # link-local (metadata, node services)
       ports:
         - protocol: TCP

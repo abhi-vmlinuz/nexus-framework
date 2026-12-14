@@ -523,9 +523,11 @@ func (h *sessionHandler) Get(c *gin.Context) {
 // the session terminated in Redis. Safe to call from both user Delete and admin bulk kills.
 func terminateSessionRecord(d Deps, sess state.Session) {
 	id := sess.ID
+	revoked := true
 	if d.NodeAgent != nil && sess.PodIP != "" {
 		ctx := context.Background()
 		if err := d.NodeAgent.RevokePodAccess(ctx, sess.UserID, sess.PodIP); err != nil {
+			revoked = false
 			log.Printf("session %s: RevokePodAccess failed (non-fatal): %v", id, err)
 		}
 		if sess.VpnIP != "" {
@@ -534,8 +536,8 @@ func terminateSessionRecord(d Deps, sess state.Session) {
 			}
 		}
 	}
-	// Engine-local bookkeeping: drop the grant even without a node agent.
-	if sess.PodIP != "" {
+	// Keep the grant when the revoke failed so the controller can retry it.
+	if sess.PodIP != "" && revoked {
 		d.Store.DeleteGrant(sess.PodIP)
 	}
 
