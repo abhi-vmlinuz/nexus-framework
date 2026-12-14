@@ -137,6 +137,33 @@ Verified on the VM: 401 without the key, 401 with a wrong one, 200 with the
 real one; the rlabz backend and Prometheus were aligned to the same key
 (backend 200 with it, 401 without; all scrape targets up).
 
+The key is a shared secret: the engine compares the `Authorization: Bearer`
+header against its copy on every request, and each client must send the same
+value. It is not exchanged with the webapp at runtime.
+
+| Copy | Holder |
+|---|---|
+| `/etc/nexus/engine.env` (VM) | engine (verifier) |
+| `rlabz-ctf/.env` -> backend container | web app client |
+| `/etc/nexus/monitoring/api-key` (VM) | Prometheus |
+| `~/.config/nexus/config.json` | `nexus` CLI |
+
+Rotation procedure (do it in one step; clients 401 until updated):
+
+1. Set the new key in `/etc/nexus/engine.env` and restart `nexus-engine`.
+2. Write it to `/etc/nexus/monitoring/api-key` (0600) and restart
+   `nexus-prometheus` (it reads the file per scrape, restart makes it
+   immediate).
+3. Put it in `rlabz-ctf/.env` and
+   `docker compose up -d --no-deps --force-recreate backend`.
+4. Update `~/.config/nexus/config.json` for the CLI.
+5. Verify: no auth -> 401, real key -> 200, backend with key -> 200,
+   Prometheus targets `up`.
+
+Failure mode to know: deleting the `NEXUS_API_KEY=` line makes the engine
+generate a fresh key on the next restart, and every client keeps the old one
+until updated - the webapp then fails spawns with `Nexus error: unauthorized`.
+
 ## 7. Telemetry and reporting pipeline
 
 - Engine events: `/var/lib/nexus/events.jsonl` (JSONL, 0600, batched 1s/50).
