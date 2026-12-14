@@ -5,10 +5,10 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/abhi-vmlinuz/nexus-framework/nexus-installer/internal"
 	"github.com/charmbracelet/bubbles/spinner"
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
-	"github.com/abhi-vmlinuz/nexus-framework/nexus-installer/internal"
 	"strings"
 )
 
@@ -226,7 +226,9 @@ func (m Model) runInstallation(step int) tea.Cmd {
 			{"Phase 1/13: Installing system packages...", func() (string, error) { return internal.InstallPackages(m.RedisBackend) }},
 			{"Phase 2/13: Setting up k3s...", func() (string, error) { return internal.InstallK3s(m.K8sNamespace) }},
 			{"Phase 3/13: Configuring nerdctl & permissions...", func() (string, error) { return internal.InstallNerdctl(user) }},
-			{"Phase 4/13: Configuring registry...", func() (string, error) { return internal.SetupRegistry(m.RegistryType, m.RegistryURL, m.RegistryUser, m.RegistryPass) }},
+			{"Phase 4/13: Configuring registry...", func() (string, error) {
+				return internal.SetupRegistry(m.RegistryType, m.RegistryURL, m.RegistryUser, m.RegistryPass)
+			}},
 			{"Phase 5/13: Deploying Redis...", func() (string, error) { return internal.InstallRedis(m.RedisBackend, m.RedisURL) }},
 			{"Phase 6/13: Setting up WireGuard...", func() (string, error) {
 				if m.Mode == "prod" {
@@ -247,7 +249,10 @@ func (m Model) runInstallation(step int) tea.Cmd {
 				return internal.BuildAndInstallBinaries(repoRoot)
 			}},
 			{"Phase 8/13: Generating mTLS certificates...", func() (string, error) {
-				return internal.SetupMTLSCertificates(m.Mode)
+				// Always generate (idempotently): in prod the services refuse
+				// to run without certs, and having them in dev means a later
+				// switch to prod only needs the env flip.
+				return internal.SetupMTLSCertificates("prod")
 			}},
 			{"Phase 9/13: Writing Nexus configuration...", func() (string, error) {
 				conf := internal.Config{
@@ -318,7 +323,7 @@ func (m *Model) setupCredentialInputs() {
 	m.Inputs[0] = textinput.New()
 	m.Inputs[0].Placeholder = "Username"
 	m.Inputs[0].Focus()
-	
+
 	m.Inputs[1] = textinput.New()
 	m.Inputs[1].Placeholder = "Password / Token"
 	m.Inputs[1].EchoMode = textinput.EchoPassword
@@ -331,7 +336,7 @@ func (m *Model) setupPortInputs() {
 	m.Inputs[0].Placeholder = "Engine Port"
 	m.Inputs[0].SetValue("8081")
 	m.Inputs[0].Focus()
-	
+
 	m.Inputs[1] = textinput.New()
 	m.Inputs[1].Placeholder = "Agent Port"
 	m.Inputs[1].SetValue("50051")
