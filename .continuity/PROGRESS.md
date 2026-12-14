@@ -32,6 +32,8 @@ user isolation - both fixed on the VM.
 - Out of scope: web-app/user/grading logic (lives in `rlabz-ctf`).
 - Done when: the 4-node cluster serves the event stack, the load test passes,
   and the runbook is ready.
+- Event stack is CTF-only: no Judge0 on the event nodes (D-022 in
+  `rlabz-ctf`), so capacity math counts challenge + AttackBox pods only.
 
 ## Next up
 
