@@ -25,13 +25,22 @@ user isolation - both fixed on the VM.
 
 ## Current task
 
-- Goal: multi-node k3s on the college's 4 x 32 GB nodes for Euphoria
-  (29-30 January 2027, 200+ participants), then the 3x load test and runbook.
-- In scope (files/dirs): `.continuity/PROGRESS.md`, `nexus-vm` deployment,
-  multi-node deploy config.
+- Goal (current focus): **prod-mode readiness on `nexus-vm`** - run the
+  engine with `NEXUS_MODE=prod` and prove the full session lifecycle works:
+  mTLS between engine and node agent, prod network policy applied, persistent
+  Redis, quotas/LimitRange, monitoring stack, telemetry export, e2e session.
+- Excluded from this goal: the load test (comes later, on the multi-node
+  cluster).
+- In scope (files/dirs): `.continuity/PROGRESS.md`, `.continuity/DECISIONS.md`,
+  `nexus-vm` deployment (`/etc/nexus`, k3s policies, Redis container),
+  `deploy/` config (setup.sh is `stable`: changes need a DECISIONS entry).
 - Out of scope: web-app/user/grading logic (lives in `rlabz-ctf`).
-- Done when: the 4-node cluster serves the event stack, the load test passes,
-  and the runbook is ready.
+- Done when: an e2e challenge session + AttackBox + terminal runs on
+  `nexus-vm` in prod mode, telemetry exports, and no grants/IPs/peers leak
+  after termination.
+- Next after this: multi-node k3s on the college's 4 x 32 GB nodes for
+  Euphoria (29-30 January 2027, 200+ participants), then the 3x load test and
+  runbook.
 - Event stack is CTF-only: no Judge0 on the event nodes (D-022 in
   `rlabz-ctf`), so capacity math counts challenge + AttackBox pods only.
 
