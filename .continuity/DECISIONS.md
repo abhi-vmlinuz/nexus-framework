@@ -196,3 +196,14 @@ Append-only. Newest at the bottom. Don't edit old entries; supersede them with a
 - Verified on `nexus-vm`: `10.43.0.1:443` and `192.168.122.125:6443` are now BLOCKED from an AttackBox while `example.com` still returns 200; a grant left by an agent-down terminate was pruned on engine restart and its ipset entry disappeared.
 - Trade-off: a grant record can persist while the agent is down (intended retry state). The frozen nodeagent proto has no ipset-listing RPC, so an entry with no grant record cannot be reconciled by the engine.
 - Revisit if: the nodeagent proto gains a listing/prune RPC.
+
+## D-037: The engine generates and persists an API key instead of running open
+
+- Date: 2026-12-14
+- Finding: on `nexus-vm` `NEXUS_API_KEY` was empty in both `engine.env` and the rlabz `.env`, so `RequireAPIKey` disabled auth and `/api/v1/admin/*` answered 200 without any header - on a port bound to `0.0.0.0:8081`. Anyone on the LAN could spawn or kill sessions and read VPN private keys from `/vpn/config`.
+- Chose: `config.EnsureAPIKey()` runs at engine startup. A missing key is generated (32 random bytes, hex) and written back to `ConfigPath` (`/etc/nexus/engine.env`), preserving every other line in the file. In prod mode, failing to persist the key is fatal; in dev it warns and keeps auth disabled.
+- Over: leaving it to the installer and setup.sh (both already generate one, and the VM still ended up with an empty value), and over failing closed on a missing key (an install with no writable config would be unbootable).
+- Because: the safe state has to be the default at the process that serves the API, not a convention two scripts have to remember.
+- Trade-off: the engine writes to its own config file at startup (a side effect in a component that used to be read-only); a key rotation requires restarting the engine and every client (rlabz backend, Prometheus api-key file, CLI config).
+- Verified on `nexus-vm`: key generated and persisted (64 chars, one line), no auth 401, wrong key 401, real key 200; rlabz backend and Prometheus updated with the same key (backend 200 with it, 401 without; all scrape targets up).
+- Revisit if: keys move to a proper secret store or per-client tokens.
