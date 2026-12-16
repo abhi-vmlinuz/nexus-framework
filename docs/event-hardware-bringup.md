@@ -35,6 +35,58 @@ accessible (they are not reachable again until 2027-01-03)._
 | 2026-12-16 | Ubuntu installed on node 1, wired switch + laptop uplink working, SSH to node 1 |
 | 2026-12-16 | Remaining nodes being installed |
 
+## Tools to install on each node (Ubuntu)
+
+### Base - all 4 nodes
+
+```bash
+sudo apt update
+sudo apt install -y \
+  curl wget jq git unzip rsync ca-certificates gnupg \
+  iptables ipset wireguard-tools \
+  openssl ethtool bash-completion \
+  openssh-server \
+  htop tmux ncdu
+```
+
+`k3s`, `nerdctl`, `buildkitd` and `kubectl` are installed by `nexus-installer`
+(`kubectl` is symlinked to `k3s`), so they are not in the list.
+
+Kernel prerequisites for k3s:
+
+```bash
+sudo modprobe br_netfilter
+printf 'net.bridge.bridge-nf-call-iptables = 1\nnet.bridge.bridge-nf-call-ip6tables = 1\nnet.ipv4.ip_forward = 1\n' | sudo tee /etc/sysctl.d/90-nexus-k8s.conf
+sudo sysctl --system
+```
+
+Also recommended on each node:
+
+- Disable swap (`sudo swapoff -a`, comment the swapfile line in `/etc/fstab`)
+  so pod memory accounting stays predictable.
+- Keep `ufw` off, or open k3s ports (6443/tcp, 8472/udp, 10250/tcp,
+  51820/udp, 5000/tcp registry, 8081/tcp engine, 3000/tcp webapp) before enabling it.
+- Check time sync: `timedatectl` should show "System clock synchronized: yes"
+  (TLS and WireGuard handshakes care).
+
+### Only on the node that runs the rlabz-ctf webapp
+
+```bash
+sudo apt install -y docker.io docker-compose-v2
+```
+
+(Postgres and the registry proxy run as compose containers there; Judge0 is
+not deployed - D-022 in `rlabz-ctf`.)
+
+### Only if artifacts use NFS
+
+```bash
+# every node
+sudo apt install -y nfs-common
+# the node that exports the artifact root
+sudo apt install -y nfs-kernel-server
+```
+
 ## Next
 
 1. Install Ubuntu on all 4 nodes, enable DHCP on each, record their addresses.
