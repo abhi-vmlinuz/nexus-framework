@@ -49,7 +49,10 @@ user isolation - both fixed on the VM.
   and run the e2e session + cleanup check.
 - Next after this: multi-node k3s on the college's 4 x 32 GB nodes for
   Euphoria (29-30 January 2027, 200+ participants), then the 3x load test and
-  runbook.
+  runbook. Nodes are physically accessible only until 2026-12-17 (user back
+  2027-01-03); the wired college uplink serves no DHCP, so testing runs on a
+  laptop uplink (10.99.0.1/24, shared mode). Details:
+  `docs/event-hardware-bringup.md` and `~/nexus-private/setup-nodes/setup.md`.
 - Event stack is CTF-only: no Judge0 on the event nodes (D-022 in
   `rlabz-ctf`), so capacity math counts challenge + AttackBox pods only.
 
