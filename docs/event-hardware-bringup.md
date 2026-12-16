@@ -33,7 +33,8 @@ accessible (they are not reachable again until 2027-01-03)._
 | Date | What |
 |---|---|
 | 2026-12-16 | Ubuntu installed on node 1, wired switch + laptop uplink working, SSH to node 1 |
-| 2026-12-16 | Remaining nodes being installed |
+| 2026-12-16 | 3 of 4 nodes configured on the switch: 10.99.0.143, 10.99.0.66, 10.99.0.91 (DHCP - addresses may change) |
+| 2026-12-17 | Final node to be configured, then multi-node bring-up while still on site |
 
 ## Tools to install on each node (Ubuntu)
 
