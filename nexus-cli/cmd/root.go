@@ -28,6 +28,11 @@ func newRootCmd() *cobra.Command {
 	var engineURL string
 	var cfg *config.Config
 
+	// Challenge and session subcommands capture their client at construction
+	// time, before PersistentPreRunE loads the config. Configured below once
+	// the config (and its API key) is known.
+	sharedClient := client.New("http://localhost:8081", "")
+
 	root := &cobra.Command{
 		Use:   "nexus",
 		Short: "Nexus Framework — control plane operator CLI",
@@ -57,6 +62,7 @@ func newRootCmd() *cobra.Command {
 			if envURL := os.Getenv("NEXUS_ENGINE_URL"); envURL != "" && engineURL == "" {
 				cfg.Engine.URL = envURL
 			}
+			sharedClient.Configure(cfg.Engine.URL, cfg.APIKey)
 			return nil
 		},
 	}
@@ -77,8 +83,8 @@ func newRootCmd() *cobra.Command {
 	root.AddCommand(
 		newTUICmd(makeClient),
 		newStatusCmd(makeClient),
-		newChallengeCmd(makeClient()),
-		newSessionCmd(makeClient()),
+		newChallengeCmd(sharedClient),
+		newSessionCmd(sharedClient),
 		newAdminCmd(makeClient),
 		newTelemetryCmd(makeClient),
 		newConfigCmd(makeClient),
