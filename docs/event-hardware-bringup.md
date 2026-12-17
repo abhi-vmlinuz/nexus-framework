@@ -105,6 +105,10 @@ sudo apt install -y nfs-kernel-server
   `sudo k3s crictl pull localhost:5000/<image>:<tag>` for every image the
   event will use (env image + all challenge images) once the registry is
   populated.
+- **Tell participants to disable Cloudflare WARP** (or any VPN/Traffic
+  proxy) before connecting to the Nexus WireGuard VPN: WARP intercepts TCP
+  traffic and connections to session pods get refused (seen 2026-12-17;
+  ping still works, so it looks like a pod problem but is not).
 - **DNS**: ask campus IT to add an A record for the web app (something like
   `ctf.rlabz.<college-domain>` -> 172.16.9.99) on the college DNS
   (172.16.6.1). Without it participants use the plain IP
