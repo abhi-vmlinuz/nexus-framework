@@ -97,6 +97,15 @@ sudo apt install -y nfs-kernel-server
   instead of the 172.16.9.x college ones. Pin node-ip in
   /etc/rancher/k3s/config.yaml before the event.
 
+## Before the event
+
+- **DNS**: ask campus IT to add an A record for the web app (something like
+  `ctf.rlabz.<college-domain>` -> 172.16.9.99) on the college DNS
+  (172.16.6.1). Without it participants use the plain IP
+  (http://172.16.9.99/). If a domain is adopted, update CORS_ORIGINS and
+  VITE_NEXUS_URL in the rlabz-ctf .env (frontend rebuild needed for the
+  baked-in URL).
+
 ## Next
 
 1. Install Ubuntu on all 4 nodes, enable DHCP on each, record their addresses.
