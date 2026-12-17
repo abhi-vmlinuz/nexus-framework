@@ -796,15 +796,23 @@ func SetupMonitoring(port, repoRoot string) (string, error) {
 	}
 
 	dir := "/etc/nexus/monitoring"
+	user := os.Getenv("SUDO_USER")
+	if user == "" {
+		user = os.Getenv("USER")
+	}
 	for _, d := range []string{
 		dir,
 		filepath.Join(dir, "grafana", "provisioning", "datasources"),
 		filepath.Join(dir, "grafana", "provisioning", "dashboards"),
 		filepath.Join(dir, "grafana", "dashboards"),
 	} {
-		if err := os.MkdirAll(d, 0755); err != nil {
+		if _, err := RunCommand("sudo mkdir -p " + d); err != nil {
 			return "", err
 		}
+	}
+	// Later steps write into this tree as the installing user.
+	if _, err := RunCommand(fmt.Sprintf("sudo chown -R %s: %s", user, dir)); err != nil {
+		return "", err
 	}
 
 	copies := map[string]string{
