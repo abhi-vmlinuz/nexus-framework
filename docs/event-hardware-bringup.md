@@ -34,7 +34,7 @@ accessible (they are not reachable again until 2027-01-03)._
 |---|---|
 | 2026-12-16 | Ubuntu installed on node 1, wired switch + laptop uplink working, SSH to node 1 |
 | 2026-12-16 | 3 of 4 nodes configured on the switch: 10.99.0.143, 10.99.0.66, 10.99.0.91 (DHCP - addresses may change) |
-| 2026-12-17 | Final node to be configured, then multi-node bring-up while still on site |
+| 2026-12-17 | Final node configured: node4 = 10.99.0.20. All 4 nodes on the switch. Link on the laptop side is 100 Mb/s (cable/port), worth upgrading to 1 Gb before load testing |
 
 ## Tools to install on each node (Ubuntu)
 
