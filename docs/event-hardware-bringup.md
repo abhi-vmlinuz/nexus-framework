@@ -99,6 +99,12 @@ sudo apt install -y nfs-kernel-server
 
 ## Before the event
 
+- **Pre-pull images on every node**: a first-time pull of the AttackBox or a
+  challenge image can exceed the engine's 90s pod-IP timeout and the spawn
+  fails with 503 (seen 2026-12-17 with nexus-kali-slim). On each node run e.g.
+  `sudo k3s crictl pull localhost:5000/<image>:<tag>` for every image the
+  event will use (env image + all challenge images) once the registry is
+  populated.
 - **DNS**: ask campus IT to add an A record for the web app (something like
   `ctf.rlabz.<college-domain>` -> 172.16.9.99) on the college DNS
   (172.16.6.1). Without it participants use the plain IP
