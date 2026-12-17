@@ -88,6 +88,15 @@ sudo apt install -y nfs-common
 sudo apt install -y nfs-kernel-server
 ```
 
+## Progress (cluster)
+
+- 2026-12-17: multi-node k3s is up on all 4 nodes via Ansible (playbooks in
+  ~/nexus-private/setup-nodes/ansible): node1 control-plane, node2-4 agents,
+  all Ready (k3s v1.37.3).
+- Known quirk: k3s picked the temporary 10.99.x addresses as node INTERNAL-IP
+  instead of the 172.16.9.x college ones. Pin node-ip in
+  /etc/rancher/k3s/config.yaml before the event.
+
 ## Next
 
 1. Install Ubuntu on all 4 nodes, enable DHCP on each, record their addresses.
