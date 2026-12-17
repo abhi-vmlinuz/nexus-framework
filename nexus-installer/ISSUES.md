@@ -1,0 +1,105 @@
+# Installer issues log
+
+Bugs and gaps hit while deploying the stack on the 4-node k3s cluster
+(2026-12-17). Two install paths are covered: the TUI installer
+(nexus-installer/) and the script deploy/setup.sh.
+
+## nexus-installer
+
+1. **TTY-only, no non-interactive mode.**
+   Running the binary without a terminal fails immediately:
+   `could not open a new TTY: open /dev/tty: no such device or address`.
+   Needs a `--non-interactive` / headless mode for cluster nodes managed over SSH.
+
+2. **Prebuilt binary download from GitLab always falls back to local build.**
+   Version v0.1.2-beta. The generic-package download (nexus-framework and
+   legacy nexus-oss fallback) fails, so the installer always ends up compiling
+   from source. Investigate: package missing for this tag, or project not public?
+
+3. **Repo-root detection is fragile.**
+   It walks up max 3 levels from cwd looking for `nexus-engine/`. Run from
+   `$HOME` it lands on `/` and dies with `cd: can't cd to /nexus-engine`.
+   Should accept `NEXUS_REPO_ROOT` env var and/or print a clear error telling
+   the user to run it from the repo checkout.
+
+4. **No CNI plugin setup for nerdctl.**
+   On a host where /opt/cni/bin lacks the full containernetworking/plugins set,
+   the registry container creation dies with:
+   `needs CNI plugin "bridge" (then "tuning") to be installed in CNI_PATH`.
+   k3s ships only bridge/firewall/host-local/loopback/portmap (no tuning).
+   The installer should verify/install the plugins before the first nerdctl run.
+
+5. **Rerun idempotency unverified.**
+   A failed run leaves nexus-registry and nexus-redis containers running;
+   rerunning the installer with existing containers needs a test (does it
+   recreate cleanly or fail on name conflict?).
+
+6. **Aborts at Phase 11: `mkdir /etc/nexus/monitoring: permission denied`.**
+   SetupMonitoring created root-owned dirs under /etc/nexus with os.MkdirAll
+   as the installing user (and the --non-interactive engine.env error seen
+   earlier was a stale checked-in binary, see #11). FIXED 2026-12-17: dirs are
+   created with `sudo mkdir -p` and chowned to the installing user before the
+   files are written.
+
+11. **Checked-in nexus-installer binary is stale.**
+   nexus-installer/nexus-installer predates current source (it still wrote
+   /etc/nexus/engine.env directly as the user). Always rebuild from source
+   before deploying: `cd nexus-installer && go build -o nexus-installer .`
+
+12. **Cosmetic: `sudo: 'restorecon': command not found`** on non-SELinux
+   distros (Ubuntu). Guard with `command -v restorecon`.
+
+7. **Node agent `sudo mv` fails on hardlinked destination.**
+   `mv: 'target/release/nexus-node-agent' and '/usr/local/bin/nexus-node-agent'
+   are the same file` - when the installed binary shares an inode with the
+   cargo build output (link count 2), `mv` refuses. Use
+   `sudo install -m755 target/release/nexus-node-agent /usr/local/bin/`
+   (same for the Go binaries) instead of `mv`.
+
+13. **CLI ignores `NEXUS_API_KEY` env var when config.json exists.**
+   nexus-cli only reads env vars when the config file is missing
+   (config.go LoadConfig), so exporting NEXUS_API_KEY has no effect on a
+   provisioned host - everything 401s until api_key is inside
+   ~/.config/nexus/config.json. Either honour the env var as an override or
+   print a hint on 401 pointing at the config file.
+
+14. **CLI: challenge/session commands built with an unconfigured client.**
+    root.go called `newChallengeCmd(makeClient())` / `newSessionCmd(makeClient())`
+    at construction time, before PersistentPreRunE loads the config - so those
+    commands sent no Authorization header and every call 401'd, even with a
+    correct api_key in config.json (admin commands used the factory and worked).
+    FIXED 2026-12-17: Client.Configure() re-points a shared client after the
+    config loads.
+
+15. **Challenge build context path.** Reported: builds should run from
+    /opt/nexus/challenges (or /tmp), not the user's home directory.
+
+16. **`challenge register` fails: nerdctl build needs BuildKit.**
+    `buildctl` is not installed and `buildkitd` isn't running, so
+    `nerdctl build` dies with "no buildkit host is available". The installer
+    installs nerdctl but never BuildKit. Fix: ship buildkitd/buildctl and a
+    buildkitd systemd unit (socket /run/buildkit/buildkitd.sock) as part of
+    the stack install.
+
+## deploy/setup.sh
+
+7. **REPO_ROOT used before definition.**
+   Line ~275 (build phase) used `$REPO_ROOT` but it was only set at line ~585
+   (Phase 7), crashing with `REPO_ROOT: unbound variable` under `set -u`.
+   FIXED 2026-12-17 (hoisted SCRIPT_DIR/REPO_ROOT to the top of the script).
+
+8. **Build phase assumes a full source checkout.**
+   When only deploy/ is copied to the node, it tries `go build` in a
+   nonexistent dir. Now guarded with `[[ -d ... ]]` so it falls through to
+   "already in PATH". Consider making this the documented deployment model.
+
+9. **apt has no `rust` package.**
+   `pkg_install rust cargo` dies on Ubuntu (`E: Unable to locate package rust`);
+   the package is `rustc`. FIXED 2026-12-17 (resolve_pkg maps rust -> rustc for apt).
+
+10. **Same CNI gap as #4.** setup.sh never prepares /opt/cni/bin either.
+
+## Environment notes (not bugs)
+
+- The 4-node cluster is headless (multi-user.target, gdm disabled); node3's
+  black screen was the NVIDIA AD107GL + nouveau gsp error, sidestepped by headless boot.

@@ -207,3 +207,11 @@ Append-only. Newest at the bottom. Don't edit old entries; supersede them with a
 - Trade-off: the engine writes to its own config file at startup (a side effect in a component that used to be read-only); a key rotation requires restarting the engine and every client (rlabz backend, Prometheus api-key file, CLI config).
 - Verified on `nexus-vm`: key generated and persisted (64 chars, one line), no auth 401, wrong key 401, real key 200; rlabz backend and Prometheus updated with the same key (backend 200 with it, 401 without; all scrape targets up).
 - Revisit if: keys move to a proper secret store or per-client tokens.
+## D-038: setup.sh works when only deploy/ is shipped to a node
+
+- Date: 2026-12-17
+- Finding: deploying to the 4-node k3s cluster from a copied `deploy/` directory (no source checkout beside it) crashed three ways: `REPO_ROOT` was read by the build phase before Phase 7 defined it (`unbound variable` under `set -u`); apt has no `rust` package on Ubuntu (`E: Unable to locate package rust`, the package is `rustc`); and the build phase unconditionally ran go/cargo builds in source dirs that do not exist on the node.
+- Chose: hoist `SCRIPT_DIR`/`REPO_ROOT` to the top of setup.sh, map `rust` to `rustc` for apt in `resolve_pkg`, and gate each build on its source dir existing so it falls through to the already-in-PATH install path.
+- Because: setup.sh is the provisioning path for every install and must work when only `deploy/` is shipped to the node; binaries already installed by the installer take priority over rebuilding.
+- Trade-off: standalone runs no longer rebuild binaries from source (intended); runs from a full checkout behave as before.
+- Revisit if: deploy/ and the repo layout diverge further, or the installer fully replaces setup.sh.
