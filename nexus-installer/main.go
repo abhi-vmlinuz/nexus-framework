@@ -1,6 +1,7 @@
 package main
 
 import (
+	"flag"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -56,6 +57,53 @@ func detectRepoRoot() string {
 
 func main() {
 	m := NewModel()
+
+	// Headless mode: the TUI needs a real terminal, which SSH-driven nodes
+	// do not have. Every phase is the same code path, just without the UI.
+	nonInteractive := flag.Bool("non-interactive", false, "run every phase without the TUI")
+	mode := flag.String("mode", "", "dev or prod (default dev)")
+	redis := flag.String("redis", "", "nerdctl or host (default nerdctl)")
+	registry := flag.String("registry", "", "local, dockerhub, ghcr, ecr or custom (default local)")
+	registryURL := flag.String("registry-url", "", "registry URL (custom/ecr)")
+	registryUser := flag.String("registry-user", "", "registry username")
+	registryPass := flag.String("registry-pass", "", "registry password or token")
+	enginePort := flag.String("engine-port", "", "engine port (default 8081)")
+	agentPort := flag.String("agent-port", "", "node agent port (default 50051)")
+	flag.Parse()
+
+	if *mode != "" {
+		m.Mode = *mode
+	}
+	if *redis != "" {
+		m.RedisBackend = *redis
+	}
+	if *registry != "" {
+		m.RegistryType = *registry
+	}
+	if *registryURL != "" {
+		m.RegistryURL = *registryURL
+	}
+	if *registryUser != "" {
+		m.RegistryUser = *registryUser
+	}
+	if *registryPass != "" {
+		m.RegistryPass = *registryPass
+	}
+	if *enginePort != "" {
+		m.EnginePort = *enginePort
+	}
+	if *agentPort != "" {
+		m.AgentPort = *agentPort
+	}
+
+	if *nonInteractive {
+		if err := runHeadless(m); err != nil {
+			fmt.Fprintf(os.Stderr, "\nInstallation failed: %v\n", err)
+			os.Exit(1)
+		}
+		return
+	}
+
 	p := tea.NewProgram(m, tea.WithAltScreen())
 	internal.GlobalOutputWriter = logWriter{program: p}
 
@@ -79,6 +127,40 @@ func main() {
 
 func (m Model) Init() tea.Cmd {
 	return m.Spinner.Tick
+}
+
+// runHeadless executes every installation phase without the TUI, for
+// headless nodes: `nexus-installer --non-interactive [--mode prod ...]`.
+func runHeadless(m Model) error {
+	if m.Mode != "dev" && m.Mode != "prod" {
+		return fmt.Errorf("invalid --mode %q (dev or prod)", m.Mode)
+	}
+	if m.RedisBackend != "nerdctl" && m.RedisBackend != "host" {
+		return fmt.Errorf("invalid --redis %q (nerdctl or host)", m.RedisBackend)
+	}
+	switch m.RegistryType {
+	case "local", "dockerhub", "ghcr", "ecr", "custom":
+	default:
+		return fmt.Errorf("invalid --registry %q", m.RegistryType)
+	}
+	fmt.Printf("Nexus installer (non-interactive): mode=%s redis=%s registry=%s engine-port=%s\\n",
+		m.Mode, m.RedisBackend, m.RegistryType, m.EnginePort)
+	for step := 0; ; step++ {
+		msg := m.runInstallation(step)()
+		switch v := msg.(type) {
+		case taskProgressMsg:
+			if log := strings.TrimSpace(v.log); log != "" {
+				fmt.Printf("%s\\n%s\\n", v.task, log)
+			} else {
+				fmt.Println(v.task)
+			}
+		case installErrorMsg:
+			return v.err
+		case installCompleteMsg:
+			fmt.Println("Installation complete.")
+			return nil
+		}
+	}
 }
 
 type installErrorMsg struct{ err error }

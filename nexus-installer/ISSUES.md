@@ -6,12 +6,13 @@ Bugs and gaps hit while deploying the stack on the 4-node k3s cluster
 
 ## nexus-installer
 
-1. **TTY-only, no non-interactive mode.**
+1. **TTY-only, no non-interactive mode.** FIXED 2026-12-18: `nexus-installer --non-interactive` runs every phase without the TUI; `--mode/--redis/--registry/--registry-url/--registry-user/--registry-pass/--engine-port/--agent-port` set the choices (defaults match the TUI). Verified: builds, flag parsing and validation; a full run still needs a node.
+   Was:
    Running the binary without a terminal fails immediately:
    `could not open a new TTY: open /dev/tty: no such device or address`.
    Needs a `--non-interactive` / headless mode for cluster nodes managed over SSH.
 
-2. **Prebuilt binary download from GitLab always falls back to local build.**
+2. **Prebuilt binary download from GitLab always falls back to local build.** PARTIAL 2026-12-18: `NEXUS_BINARY_BASE_URL` overrides the package URL (mirror or private GitLab). Root cause of the default 404 still unconfirmed (likely a private project or a missing package for the tag).
    Version v0.1.2-beta. The generic-package download (nexus-framework and
    legacy nexus-oss fallback) fails, so the installer always ends up compiling
    from source. Investigate: package missing for this tag, or project not public?
@@ -31,7 +32,7 @@ Bugs and gaps hit while deploying the stack on the 4-node k3s cluster
    k3s ships only bridge/firewall/host-local/loopback/portmap (no tuning).
    The installer should verify/install the plugins before the first nerdctl run.
 
-5. **Rerun idempotency unverified.**
+5. **Rerun idempotency unverified.** (Still open - needs a rerun on a node.)
    A failed run leaves nexus-registry and nexus-redis containers running;
    rerunning the installer with existing containers needs a test (does it
    recreate cleanly or fail on name conflict?).
@@ -73,8 +74,7 @@ Bugs and gaps hit while deploying the stack on the 4-node k3s cluster
     FIXED 2026-12-17: Client.Configure() re-points a shared client after the
     config loads.
 
-15. **Challenge build context path.** Reported: builds should run from
-    /opt/nexus/challenges (or /tmp), not the user's home directory.
+15. **Challenge build context path.** FIXED 2026-12-18 in nexus-cli: `challenge register` stages the build context into /tmp/nexus-build-<name> when the Dockerfile/compose lives outside the engine's allowed build paths (/opt/nexus/challenges, /tmp).
 
 16. **`challenge register` fails: nerdctl build needs BuildKit.**
     `buildctl` is not installed and `buildkitd` isn't running, so

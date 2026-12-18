@@ -462,6 +462,11 @@ func BuildAndInstallBinaries(repoRoot string) (string, error) {
 		releaseTag = "latest-dev"
 	}
 	baseURL := fmt.Sprintf("https://gitlab.com/api/v4/projects/abhi-vmlinuz%%2Fnexus-framework/packages/generic/nexus-framework/%s", releaseTag)
+	// Override for a private GitLab endpoint or a local mirror of the
+	// prebuilt binaries (the default package is not reliably reachable).
+	if override := os.Getenv("NEXUS_BINARY_BASE_URL"); override != "" {
+		baseURL = strings.TrimSuffix(override, "/")
+	}
 
 	binaries := []string{"nexus-engine", "nexus", "nexus-node-agent"}
 	binaryMap := map[string]string{
