@@ -307,7 +307,11 @@ func (c *Client) Namespace() string {
 // SpawnPod creates a challenge pod and waits for it to receive a pod IP.
 // Returns PodInfo with the pod name and cluster IP on success.
 func (c *Client) SpawnPod(req SpawnRequest) (*PodInfo, error) {
-	ctx, cancel := k8sCtx()
+	// The pod-IP wait loop below can run 90s, and the cleanup deletes must
+	// still have a live context after it. k8sCtx()'s 30s budget expires
+	// mid-wait, which used to make the timeout cleanup a silent no-op and
+	// leave the pod running (reaped only by the 3-hour hard ceiling).
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 	podName := podNamePrefix + req.SessionID
 
@@ -561,7 +565,7 @@ func (c *Client) SpawnPod(req SpawnRequest) (*PodInfo, error) {
 	// other, and nothing else may reach them over the pod network.
 	if req.UserID != "" {
 		if err := c.ensureUserPolicy(ctx, req.UserID); err != nil {
-			_ = c.clientset.CoreV1().Pods(c.namespace).Delete(ctx, podName, metav1.DeleteOptions{})
+			c.deletePodBestEffort(podName)
 			return nil, fmt.Errorf("ensure network policy for user: %w", err)
 		}
 	}
@@ -577,7 +581,7 @@ func (c *Client) SpawnPod(req SpawnRequest) (*PodInfo, error) {
 			// Check for Insufficient Capacity
 			for _, cond := range p.Status.Conditions {
 				if cond.Type == corev1.PodScheduled && cond.Status == corev1.ConditionFalse && cond.Reason == "Unschedulable" {
-					c.clientset.CoreV1().Pods(c.namespace).Delete(ctx, podName, metav1.DeleteOptions{})
+					c.deletePodBestEffort(podName)
 					return nil, fmt.Errorf("insufficient cluster capacity: %s", cond.Message)
 				}
 			}
@@ -586,7 +590,7 @@ func (c *Client) SpawnPod(req SpawnRequest) (*PodInfo, error) {
 	}
 
 	// Cleanup on timeout.
-	c.clientset.CoreV1().Pods(c.namespace).Delete(ctx, podName, metav1.DeleteOptions{})
+	c.deletePodBestEffort(podName)
 	return nil, fmt.Errorf("pod %s did not receive IP within 90s", podName)
 }
 
@@ -722,6 +726,16 @@ func (c *Client) CleanupOrphanedPods() (int, error) {
 		}
 	}
 	return deleted, nil
+}
+
+// deletePodBestEffort removes a pod without letting an expired caller
+// context (SpawnPod can wait 90s) turn the cleanup into a silent no-op.
+func (c *Client) deletePodBestEffort(podName string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if err := c.clientset.CoreV1().Pods(c.namespace).Delete(ctx, podName, metav1.DeleteOptions{}); err != nil && !isNotFound(err) {
+		log.Printf("[WARN] failed to clean up pod %s: %v", podName, err)
+	}
 }
 
 // shouldClean returns true if the pod should be garbage-collected.
