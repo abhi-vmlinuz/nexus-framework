@@ -60,6 +60,15 @@ user isolation - both fixed on the VM.
 - Event stack is CTF-only: no Judge0 on the event nodes (D-022 in
   `rlabz-ctf`), so capacity math counts challenge + AttackBox pods only.
 
+## Retest when back on the nodes (after the patch round, 2026-12-19)
+
+1. Rebuild the installer from source (`cd nexus-installer && go build -o nexus-installer .`), reinstall on node1, rerun it: verifies rerun idempotency (ISSUES #5) and that the monitoring-dir fix and restorecon guard hold.
+2. Deploy the rebuilt engine from this branch to node1, then force a failed spawn (env session with a bogus image): the pod must be DELETED after the 90s timeout, not left running (I-002 fix, cae0ac6).
+3. `nexus-installer --non-interactive --mode prod --redis nerdctl --registry local` on a node: the headless mode end to end (ISSUES #1).
+4. Rebuild the CLI, then `nexus challenge register --dockerfile <path under ~>` from node1: it should stage into /tmp/nexus-build-<name> and build (ISSUES #15).
+5. rlabz-ctf: rebuild the backend container, double-click Start Instance: exactly ONE session (I-001). `npm run build` the frontend, then browser-check copy button on http, Ctrl+Shift+V paste, original artifact filename (I-003/4/5; the startup migration renames plans.png).
+6. Merge PR https://github.com/abhi-vmlinuz/nexus-framework/pull/2 once the above passes.
+
 ## Next up
 
 1. Multi-node k3s: `registries.yaml` mirror on every node, shared artifact
