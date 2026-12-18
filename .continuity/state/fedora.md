@@ -1,15 +1,16 @@
 # Auto state (machine-written; do not edit)
 - host: fedora
-- time: 2026-12-18T18:46:55Z
-- branch: main
-- head: ad66061 docs(continuity): record load test results and wrap-up state
+- time: 2026-12-18T19:11:38Z
+- branch: event-prep-fixes
+- head: cae0ac6 fix(engine): clean up failed spawns instead of leaking them for 3 hours
 ## Changed files (staged or unstaged)
-M  .continuity/PROGRESS.md
-M  nexus-engine/internal/k8s/client.go
- M nexus-installer/ISSUES.md
+M  nexus-installer/ISSUES.md
+M  nexus-installer/internal/installer.go
+M  nexus-installer/main.go
 ?? docs/nexus-telemetry-plan.md
 ?? docs/nexus-telemetry-plan.tex
 ## Recent commits
+cae0ac6 fix(engine): clean up failed spawns instead of leaking them for 3 hours
 ad66061 docs(continuity): record load test results and wrap-up state
 db28e05 docs(continuity): VPN to pod path fixed (flannel masquerade + return route)
 f3198f7 docs(continuity): note VPN ingress findings and WARP requirement
@@ -17,4 +18,3 @@ f3198f7 docs(continuity): note VPN ingress findings and WARP requirement
 726d71b docs(continuity): note double-spawn race and unreaped orphan pod
 4ffac45 docs(continuity): note artifact filename and terminal paste nits
 339d578 docs(bringup): pre-pull event images on every node before the event
-a585460 docs(bringup): note the pre-event DNS A record request for the web app

@@ -29,6 +29,31 @@ func (lw logWriter) Write(p []byte) (n int, err error) {
 	return len(p), nil
 }
 
+// detectRepoRoot finds the source checkout the installer runs from.
+// It honours NEXUS_REPO_ROOT, then walks up from the working directory
+// looking for nexus-engine. Returns "" when no checkout is found, so the
+// caller can fail with a clear message instead of building in /nexus-engine.
+func detectRepoRoot() string {
+	if p := os.Getenv("NEXUS_REPO_ROOT"); p != "" {
+		return p
+	}
+	dir, err := os.Getwd()
+	if err != nil {
+		return ""
+	}
+	for i := 0; i < 4; i++ {
+		if _, err := os.Stat(filepath.Join(dir, "nexus-engine")); err == nil {
+			return dir
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			break
+		}
+		dir = parent
+	}
+	return ""
+}
+
 func main() {
 	m := NewModel()
 	p := tea.NewProgram(m, tea.WithAltScreen())
@@ -237,16 +262,7 @@ func (m Model) runInstallation(step int) tea.Cmd {
 				return "Skipped (Dev mode)", nil
 			}},
 			{"Phase 7/13: Building & installing Nexus binaries...", func() (string, error) {
-				cwd, _ := os.Getwd()
-				repoRoot := cwd
-				// Detect repo root by looking for nexus-engine
-				for i := 0; i < 3; i++ {
-					if _, err := os.Stat(filepath.Join(repoRoot, "nexus-engine")); err == nil {
-						break
-					}
-					repoRoot = filepath.Dir(repoRoot)
-				}
-				return internal.BuildAndInstallBinaries(repoRoot)
+				return internal.BuildAndInstallBinaries(detectRepoRoot())
 			}},
 			{"Phase 8/13: Generating mTLS certificates...", func() (string, error) {
 				// Always generate (idempotently): in prod the services refuse
@@ -277,15 +293,7 @@ func (m Model) runInstallation(step int) tea.Cmd {
 				return internal.SetupNerdctlSudo(os.Getenv("SUDO_USER"))
 			}},
 			{"Phase 11/13: Deploying Prometheus & Grafana...", func() (string, error) {
-				cwd, _ := os.Getwd()
-				repoRoot := cwd
-				for i := 0; i < 3; i++ {
-					if _, err := os.Stat(filepath.Join(repoRoot, "nexus-engine")); err == nil {
-						break
-					}
-					repoRoot = filepath.Dir(repoRoot)
-				}
-				return internal.SetupMonitoring(m.EnginePort, repoRoot)
+				return internal.SetupMonitoring(m.EnginePort, detectRepoRoot())
 			}},
 			{"Phase 12/13: Applying Network Policies...", func() (string, error) {
 				return internal.SetupNetworkPolicies(m.Mode, m.K8sNamespace)

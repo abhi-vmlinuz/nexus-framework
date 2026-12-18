@@ -232,11 +232,11 @@ func InstallK3s(namespace string) (string, error) {
 // InstallNerdctl handles Phase 3
 func InstallNerdctl(user string) (string, error) {
 	out := ""
+	arch := "amd64"
+	if o, err := RunCommand("uname -m"); err == nil && strings.TrimSpace(o) == "aarch64" {
+		arch = "arm64"
+	}
 	if _, err := RunCommand("command -v nerdctl"); err != nil {
-		arch := "amd64"
-		if out, err := RunCommand("uname -m"); err == nil && strings.TrimSpace(out) == "aarch64" {
-			arch = "arm64"
-		}
 		cmd := fmt.Sprintf(`NV="1.7.6"; NA="%s"; TMPDIR=$(mktemp -d); 
 		curl -fsSL "https://github.com/containerd/nerdctl/releases/download/v${NV}/nerdctl-full-${NV}-linux-${NA}.tar.gz" -o "$TMPDIR/nerdctl.tar.gz";
 		sudo tar -xzf "$TMPDIR/nerdctl.tar.gz" -C /usr/local bin/nerdctl bin/buildkitd bin/buildctl;
@@ -248,6 +248,50 @@ func InstallNerdctl(user string) (string, error) {
 		out += o
 	}
 	RunCommand("sudo ln -sf /usr/local/bin/nerdctl /usr/bin/nerdctl")
+
+	// CNI plugins: nerdctl's default bridge network needs them in /opt/cni/bin
+	// (bridge, host-local, loopback, portmap, firewall, tuning). k3s ships only
+	// a subset, so a fresh node dies with `needs CNI plugin "bridge"`.
+	if _, err := RunCommand("test -x /opt/cni/bin/bridge -a -x /opt/cni/bin/tuning"); err != nil {
+		cmd := fmt.Sprintf(`NA="%s"; V="v1.10.0"; TMPDIR=$(mktemp -d);
+		curl -fsSL "https://github.com/containernetworking/plugins/releases/download/${V}/cni-plugins-linux-${NA}-${V}.tgz" -o "$TMPDIR/cni.tgz";
+		sudo mkdir -p /opt/cni/bin;
+		sudo tar -xzf "$TMPDIR/cni.tgz" -C /opt/cni/bin;
+		rm -rf "$TMPDIR"`, arch)
+		o, err := RunCommand(cmd)
+		if err != nil {
+			return o, err
+		}
+		out += o
+	}
+
+	// BuildKit: the backend of `nerdctl build` (challenge images). The
+	// binaries may be missing even when nerdctl is installed, so check them
+	// separately from the nerdctl block above.
+	if _, err := RunCommand("command -v buildkitd buildctl"); err != nil {
+		cmd := fmt.Sprintf(`NV="1.7.6"; NA="%s"; TMPDIR=$(mktemp -d);
+		curl -fsSL "https://github.com/containerd/nerdctl/releases/download/v${NV}/nerdctl-full-${NV}-linux-${NA}.tar.gz" -o "$TMPDIR/nerdctl.tar.gz";
+		sudo tar -xzf "$TMPDIR/nerdctl.tar.gz" -C /usr/local bin/buildkitd bin/buildctl;
+		rm -rf "$TMPDIR"`, arch)
+		o, err := RunCommand(cmd)
+		if err != nil {
+			return o, err
+		}
+		out += o
+	}
+	// nerdctl looks for the socket at /run/buildkit/buildkitd.sock.
+	os.WriteFile("/tmp/buildkitd.service", []byte(`[Unit]
+Description=BuildKit
+[Service]
+ExecStart=/usr/local/bin/buildkitd --addr unix:///run/buildkit/buildkitd.sock
+Restart=always
+[Install]
+WantedBy=multi-user.target
+`), 0644)
+	RunCommand("sudo mv /tmp/buildkitd.service /etc/systemd/system/buildkitd.service")
+	RunCommand("sudo systemctl daemon-reload")
+	RunCommand("sudo systemctl enable --now buildkitd")
+
 	RunCommand(fmt.Sprintf("sudo groupadd -f nexus && sudo usermod -aG nexus %s", user))
 	o2, err := RunCommand("sudo chown root:nexus /run/k3s/containerd/containerd.sock && sudo chmod 660 /run/k3s/containerd/containerd.sock")
 	out += o2
@@ -479,6 +523,9 @@ func BuildAndInstallBinaries(repoRoot string) (string, error) {
 		}
 	} else {
 		// ── Fallback: Local Build ─────────────────────────────────────────────
+		if repoRoot == "" {
+			return out, fmt.Errorf("no nexus source checkout found: run the installer from the repo root (or set NEXUS_REPO_ROOT) so the binaries can be built")
+		}
 		out += "Starting local build fallback...\n"
 		out += "Installing required compiler packages (Go, Rust, Protobuf) for local compilation...\n"
 		if err := InstallCompilers(); err != nil {
@@ -762,7 +809,11 @@ WantedBy=multi-user.target`)
 
 	RunCommand("sudo mv /tmp/nexus-node-agent.service /etc/systemd/system/")
 	RunCommand("sudo mv /tmp/nexus-engine.service /etc/systemd/system/")
-	RunCommand("sudo restorecon -v /etc/systemd/system/nexus-*.service")
+	// restorecon only exists on SELinux distros (Fedora/RHEL); on Ubuntu the
+	// unguarded call printed "command not found" into the install log.
+	if _, err := RunCommand("command -v restorecon"); err == nil {
+		RunCommand("sudo restorecon -v /etc/systemd/system/nexus-*.service")
+	}
 	RunCommand("sudo systemctl daemon-reload")
 	RunCommand("sudo systemctl enable nexus-node-agent nexus-engine")
 	if o, err := RunCommand("sudo systemctl restart nexus-node-agent"); err != nil {

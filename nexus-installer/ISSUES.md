@@ -16,13 +16,15 @@ Bugs and gaps hit while deploying the stack on the 4-node k3s cluster
    legacy nexus-oss fallback) fails, so the installer always ends up compiling
    from source. Investigate: package missing for this tag, or project not public?
 
-3. **Repo-root detection is fragile.**
+3. **Repo-root detection is fragile.** FIXED 2026-12-18: detectRepoRoot() honours NEXUS_REPO_ROOT, walks up 4 levels, and the local build fails with a clear message when no checkout is found.
+   Was:
    It walks up max 3 levels from cwd looking for `nexus-engine/`. Run from
    `$HOME` it lands on `/` and dies with `cd: can't cd to /nexus-engine`.
    Should accept `NEXUS_REPO_ROOT` env var and/or print a clear error telling
    the user to run it from the repo checkout.
 
-4. **No CNI plugin setup for nerdctl.**
+4. **No CNI plugin setup for nerdctl.** FIXED 2026-12-18: InstallNerdctl now installs the containernetworking plugins into /opt/cni/bin, extracts buildkitd/buildctl when missing, and enables a buildkitd unit on /run/buildkit/buildkitd.sock.
+   Was:
    On a host where /opt/cni/bin lacks the full containernetworking/plugins set,
    the registry container creation dies with:
    `needs CNI plugin "bridge" (then "tuning") to be installed in CNI_PATH`.
@@ -41,12 +43,12 @@ Bugs and gaps hit while deploying the stack on the 4-node k3s cluster
    created with `sudo mkdir -p` and chowned to the installing user before the
    files are written.
 
-11. **Checked-in nexus-installer binary is stale.**
+11. **Stale local nexus-installer binary.** (The binary is gitignored, not checked in - a stale local build was what ran.)
    nexus-installer/nexus-installer predates current source (it still wrote
    /etc/nexus/engine.env directly as the user). Always rebuild from source
    before deploying: `cd nexus-installer && go build -o nexus-installer .`
 
-12. **Cosmetic: `sudo: 'restorecon': command not found`** on non-SELinux
+12. **Cosmetic: `sudo: 'restorecon': command not found`** on non-SELinux - FIXED 2026-12-18: guarded with `command -v restorecon` in SetupServices.
    distros (Ubuntu). Guard with `command -v restorecon`.
 
 7. **Node agent `sudo mv` fails on hardlinked destination.**
@@ -80,6 +82,14 @@ Bugs and gaps hit while deploying the stack on the 4-node k3s cluster
     installs nerdctl but never BuildKit. Fix: ship buildkitd/buildctl and a
     buildkitd systemd unit (socket /run/buildkit/buildkitd.sock) as part of
     the stack install.
+
+17. **Artifacts break on multi-node: hostPath + no shared storage.**
+    The engine mounts /var/lib/nexus/artifacts/<id> as a hostPath into env
+    pods, but the installer sets up no shared storage. A pod scheduled on a
+    worker without the dir stays ContainerCreating:
+    `MountVolume.SetUp failed ... hostPath type check failed ... does not exist`.
+    Needs an NFS export of the artifact root from node1 mounted at the same
+    path on every node (playbook: nexus-private/setup-nodes/ansible/nfs-artifacts.yml).
 
 ## deploy/setup.sh
 
