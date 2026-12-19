@@ -357,6 +357,19 @@ if ! command -v nerdctl &>/dev/null; then
 fi
 ok "nerdctl: $(nerdctl --version)"
 
+# CNI plugins for nerdctl's bridge network: k3s ships only a subset
+# (no tuning), and nerdctl dies without them when starting containers.
+if [[ ! -x /opt/cni/bin/bridge || ! -x /opt/cni/bin/tuning ]]; then
+  info "Installing CNI plugins…"
+  NA="amd64"; [[ "$ARCH" == "aarch64" ]] && NA="arm64"
+  TMPDIR=$(mktemp -d)
+  curl -fsSL "https://github.com/containernetworking/plugins/releases/download/v1.10.0/cni-plugins-linux-${NA}-v1.10.0.tgz" -o "$TMPDIR/cni.tgz"
+  mkdir -p /opt/cni/bin
+  tar -xzf "$TMPDIR/cni.tgz" -C /opt/cni/bin
+  rm -rf "$TMPDIR"
+fi
+ok "CNI plugins: $(ls /opt/cni/bin | wc -l) in /opt/cni/bin"
+
 # --- Phase 3.1: Permissions (Nexus Group) -------------------------------------
 banner "Phase 3.1: Permissions"
 info "Configuring nexus group for containerd access…"

@@ -398,7 +398,12 @@ func SetupRegistry(regType, regURL, user, pass string) (string, error) {
 func InstallRedis(backend, url string) (string, error) {
 	if backend == "nerdctl" {
 		if _, err := RunCommand("sudo /usr/local/bin/nerdctl --address /run/k3s/containerd/containerd.sock ps -a | grep nexus-redis"); err == nil {
-			return "Redis already exists, skipping...", nil
+			// A failed earlier run can leave it stopped; starting a running
+			// container is a no-op, so just ensure it is up.
+			if _, err := RunCommand("sudo /usr/local/bin/nerdctl --address /run/k3s/containerd/containerd.sock start nexus-redis"); err != nil {
+				return "", err
+			}
+			return "Redis container already existed, ensured running...", nil
 		}
 		if _, err := RunCommand("sudo mkdir -p /var/lib/nexus/redis"); err != nil {
 			return "", err
@@ -522,7 +527,7 @@ func BuildAndInstallBinaries(repoRoot string) (string, error) {
 		for _, bin := range binaries {
 			src := filepath.Join(tmpDir, bin)
 			dest := filepath.Join("/usr/local/bin", bin)
-			if _, err := RunCommand(fmt.Sprintf("sudo mv %s %s && sudo chmod +x %s", src, dest, dest)); err != nil {
+			if _, err := RunCommand(fmt.Sprintf("sudo install -m755 %s %s", src, dest)); err != nil {
 				return out, fmt.Errorf("failed to install %s: %w", bin, err)
 			}
 		}
@@ -543,21 +548,23 @@ func BuildAndInstallBinaries(repoRoot string) (string, error) {
 		agentPath := filepath.Join(repoRoot, "nexus-node-agent")
 
 		// Build Engine
-		_, err := RunCommand(fmt.Sprintf("cd %s && go build -o /tmp/nexus-engine ./cmd && sudo mv /tmp/nexus-engine /usr/local/bin/", enginePath))
+		// install, not mv: mv refuses when the destination is a hardlink of
+		// the source (seen with a cargo build output).
+		_, err := RunCommand(fmt.Sprintf("cd %s && go build -o /tmp/nexus-engine ./cmd && sudo install -m755 /tmp/nexus-engine /usr/local/bin/nexus-engine", enginePath))
 		if err != nil {
 			return out, fmt.Errorf("engine build failed: %w", err)
 		}
 		out += "Nexus Engine built and installed locally\n"
 
 		// Build CLI
-		_, err = RunCommand(fmt.Sprintf("cd %s && go build -o /tmp/nexus . && sudo mv /tmp/nexus /usr/local/bin/", cliPath))
+		_, err = RunCommand(fmt.Sprintf("cd %s && go build -o /tmp/nexus . && sudo install -m755 /tmp/nexus /usr/local/bin/nexus", cliPath))
 		if err != nil {
 			return out, fmt.Errorf("cli build failed: %w", err)
 		}
 		out += "Nexus CLI built and installed locally\n"
 
 		// Build Agent (Rust)
-		_, err = RunCommand(fmt.Sprintf("cd %s && cargo build --release && sudo mv target/release/nexus-node-agent /usr/local/bin/", agentPath))
+		_, err = RunCommand(fmt.Sprintf("cd %s && cargo build --release && sudo install -m755 target/release/nexus-node-agent /usr/local/bin/nexus-node-agent", agentPath))
 		if err != nil {
 			return out, fmt.Errorf("agent build failed: %w", err)
 		}
@@ -809,8 +816,12 @@ Environment=CONTAINERD_NAMESPACE=k8s.io
 [Install]
 WantedBy=multi-user.target`)
 
-	os.WriteFile("/tmp/nexus-node-agent.service", []byte(agentSvc), 0644)
-	os.WriteFile("/tmp/nexus-engine.service", []byte(engineSvc), 0644)
+	if err := os.WriteFile("/tmp/nexus-node-agent.service", []byte(agentSvc), 0644); err != nil {
+		return "", err
+	}
+	if err := os.WriteFile("/tmp/nexus-engine.service", []byte(engineSvc), 0644); err != nil {
+		return "", err
+	}
 
 	RunCommand("sudo mv /tmp/nexus-node-agent.service /etc/systemd/system/")
 	RunCommand("sudo mv /tmp/nexus-engine.service /etc/systemd/system/")

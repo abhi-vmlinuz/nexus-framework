@@ -215,3 +215,12 @@ Append-only. Newest at the bottom. Don't edit old entries; supersede them with a
 - Because: setup.sh is the provisioning path for every install and must work when only `deploy/` is shipped to the node; binaries already installed by the installer take priority over rebuilding.
 - Trade-off: standalone runs no longer rebuild binaries from source (intended); runs from a full checkout behave as before.
 - Revisit if: deploy/ and the repo layout diverge further, or the installer fully replaces setup.sh.
+
+## D-039: setup.sh installs the CNI plugins after nerdctl
+
+- Date: 2026-12-19
+- Finding: nerdctl's default bridge network needs the full containernetworking plugin set in /opt/cni/bin; k3s ships only bridge/firewall/host-local/loopback/portmap (no tuning), so the first `nerdctl run` died with `needs CNI plugin "bridge" (then "tuning")`.
+- Chose: install the pinned containernetworking plugins (v1.10.0) into /opt/cni/bin right after the nerdctl phase when bridge or tuning is missing, mirroring what the installer now does.
+- Because: setup.sh is a provisioning path and must leave the host able to run containers, not just k3s.
+- Trade-off: one extra ~30 MB download from GitHub at install time.
+- Revisit if: nerdctl starts shipping a CNI setup step of its own.

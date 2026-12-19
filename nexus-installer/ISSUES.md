@@ -32,7 +32,7 @@ Bugs and gaps hit while deploying the stack on the 4-node k3s cluster
    k3s ships only bridge/firewall/host-local/loopback/portmap (no tuning).
    The installer should verify/install the plugins before the first nerdctl run.
 
-5. **Rerun idempotency unverified.** (Still open - needs a rerun on a node.)
+5. **Rerun idempotency unverified.** (Still open - needs a rerun on a node. Improved 2026-12-18: a stopped nexus-redis is started instead of skipped, and unit-file write errors are surfaced instead of moving stale files.)
    A failed run leaves nexus-registry and nexus-redis containers running;
    rerunning the installer with existing containers needs a test (does it
    recreate cleanly or fail on name conflict?).
@@ -52,14 +52,14 @@ Bugs and gaps hit while deploying the stack on the 4-node k3s cluster
 12. **Cosmetic: `sudo: 'restorecon': command not found`** on non-SELinux - FIXED 2026-12-18: guarded with `command -v restorecon` in SetupServices.
    distros (Ubuntu). Guard with `command -v restorecon`.
 
-7. **Node agent `sudo mv` fails on hardlinked destination.**
+7. **Node agent `sudo mv` fails on hardlinked destination.** FIXED 2026-12-18: every binary install uses `sudo install -m755` instead of `mv` (both the downloaded and the locally built paths).
    `mv: 'target/release/nexus-node-agent' and '/usr/local/bin/nexus-node-agent'
    are the same file` - when the installed binary shares an inode with the
    cargo build output (link count 2), `mv` refuses. Use
    `sudo install -m755 target/release/nexus-node-agent /usr/local/bin/`
    (same for the Go binaries) instead of `mv`.
 
-13. **CLI ignores `NEXUS_API_KEY` env var when config.json exists.**
+13. **CLI ignores `NEXUS_API_KEY` env var when config.json exists.** FIXED 2026-12-18: LoadConfig applies NEXUS_API_KEY as an override to the file value.
    nexus-cli only reads env vars when the config file is missing
    (config.go LoadConfig), so exporting NEXUS_API_KEY has no effect on a
    provisioned host - everything 401s until api_key is inside
@@ -107,7 +107,7 @@ Bugs and gaps hit while deploying the stack on the 4-node k3s cluster
    `pkg_install rust cargo` dies on Ubuntu (`E: Unable to locate package rust`);
    the package is `rustc`. FIXED 2026-12-17 (resolve_pkg maps rust -> rustc for apt).
 
-10. **Same CNI gap as #4.** setup.sh never prepares /opt/cni/bin either.
+10. **Same CNI gap as #4.** FIXED 2026-12-18: deploy/setup.sh installs the containernetworking plugins into /opt/cni/bin after the nerdctl phase.
 
 ## Environment notes (not bugs)
 
