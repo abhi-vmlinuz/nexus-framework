@@ -41,7 +41,7 @@ func minimalDeps(t *testing.T) api.Deps {
 	// nil k8s and agent — handlers referencing them will only be exercised by
 	// integration tests that provide real k8s access.
 	ctrl := controller.New(store, (*k8s.Client)(nil), nil,
-		0, 1, 0)
+		0, 1, 0, nil)
 
 	return api.Deps{
 		Store:      store,

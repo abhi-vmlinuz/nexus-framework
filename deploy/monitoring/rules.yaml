@@ -12,6 +12,10 @@ groups:
       - record: nexus:vpn_pool:ratio
         expr: nexus_vpn_ips_used / 1022
 
+      # Highest simultaneous sessions seen in the past hour (event peak).
+      - record: nexus:peak_concurrency:max
+        expr: max_over_time(nexus_active_sessions[1h])
+
       # Session spawn tail latency at the 95th percentile.
       - record: nexus:spawn_latency_p95:5m
         expr: histogram_quantile(0.95, sum(rate(nexus_session_create_duration_seconds_bucket[5m])) by (le))

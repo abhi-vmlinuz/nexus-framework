@@ -655,17 +655,28 @@ func (c *Client) DeletePodByName(podName string) error {
 
 // GetPodStatus returns the Kubernetes pod phase string.
 // Returns "not_found" if the pod does not exist.
-func (c *Client) GetPodStatus(sessionID string) (string, error) {
+// GetPodStatus returns the pod phase and, when the pod died, the most
+// specific reason Kubernetes knows (OOMKilled, Error, Completed, Evicted,
+// NodeLost) so failed sessions can record why instead of just "Failed".
+func (c *Client) GetPodStatus(sessionID string) (phase, reason string, err error) {
 	ctx, cancel := k8sCtx()
 	defer cancel()
 	pod, err := c.clientset.CoreV1().Pods(c.namespace).Get(ctx, podNamePrefix+sessionID, metav1.GetOptions{})
 	if err != nil {
 		if isNotFound(err) {
-			return "not_found", nil
+			return "not_found", "", nil
 		}
-		return "", err
+		return "", "", err
 	}
-	return string(pod.Status.Phase), nil
+	phase = string(pod.Status.Phase)
+	reason = pod.Status.Reason
+	for _, cs := range pod.Status.ContainerStatuses {
+		if t := cs.State.Terminated; t != nil && t.Reason != "" {
+			reason = t.Reason
+			break
+		}
+	}
+	return phase, reason, nil
 }
 
 // ExtendPodTTL updates the TTL annotation on a running pod.

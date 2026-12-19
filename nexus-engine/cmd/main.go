@@ -74,6 +74,14 @@ func main() {
 	// ── Registry builder ────────────────────────────────────────────────────
 	builder := registry.NewBuilder(cfg.Registry, cfg.AllowedBuildPaths)
 
+	// ── Telemetry (file-backed JSONL, survives Redis restarts) ───────────────
+	tel, err := telemetry.New("")
+	if err != nil {
+		log.Printf("telemetry disabled: %v", err)
+		tel = nil
+	}
+	defer tel.Close()
+
 	// ── Controller ──────────────────────────────────────────────────────────
 	ctrl := controller.New(
 		store,
@@ -82,16 +90,9 @@ func main() {
 		cfg.Reconciler.Interval,
 		cfg.Reconciler.MaxWorkers,
 		cfg.Reconciler.RetryBackoff,
+		tel,
 	)
 	ctrl.Start()
-
-	// ── Telemetry (file-backed JSONL, survives Redis restarts) ───────────────
-	tel, err := telemetry.New("")
-	if err != nil {
-		log.Printf("telemetry disabled: %v", err)
-		tel = nil
-	}
-	defer tel.Close()
 
 	vpnCtx, vpnCancel := context.WithCancel(context.Background())
 	defer vpnCancel()

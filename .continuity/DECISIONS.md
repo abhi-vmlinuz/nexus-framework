@@ -224,3 +224,12 @@ Append-only. Newest at the bottom. Don't edit old entries; supersede them with a
 - Because: setup.sh is a provisioning path and must leave the host able to run containers, not just k3s.
 - Trade-off: one extra ~30 MB download from GitHub at install time.
 - Revisit if: nerdctl starts shipping a CNI setup step of its own.
+
+## D-040: Peak concurrency is a recording rule over the active-sessions gauge
+
+- Date: 2026-12-19
+- Finding: rules.yaml had spawn latency, VPN pool and repair rules but nothing for peak concurrency, which the event report needs.
+- Chose: `nexus:peak_concurrency:max = max_over_time(nexus_active_sessions[1h])`, added next to the existing nexus_recording group.
+- Because: the gauge already exists in the engine metrics; no new scrape target is needed.
+- Trade-off: it is the max over a rolling hour, so the event-wide peak is the max of this series over the event window (the export script does that).
+- Revisit if: per-session series arrive (T2) and an exact concurrent count can be computed instead.
