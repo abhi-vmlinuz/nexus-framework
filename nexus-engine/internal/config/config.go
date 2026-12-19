@@ -3,8 +3,12 @@
 package config
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"fmt"
+	"log"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -313,6 +317,54 @@ func Load() (*Config, error) {
 		},
 		AllowedBuildPaths: parsePaths(getenv("NEXUS_ALLOWED_BUILD_PATHS", "/opt/nexus/challenges,/tmp")),
 	}, nil
+}
+
+// EnsureAPIKey guarantees the API is never served unauthenticated by
+// accident. An empty NEXUS_API_KEY used to disable auth entirely, which
+// silently exposed the engine on 0.0.0.0:8081 (found on nexus-vm, 2026-12-14).
+// A missing key is generated and persisted to ConfigPath; in prod mode a
+// config path that cannot be written is fatal.
+func (c *Config) EnsureAPIKey() error {
+	if c.APIKey != "" {
+		return nil
+	}
+	buf := make([]byte, 32)
+	if _, err := rand.Read(buf); err != nil {
+		return fmt.Errorf("generate API key: %w", err)
+	}
+	key := hex.EncodeToString(buf)
+	if err := persistAPIKey(c.GetConfigPath(), key); err != nil {
+		if c.IsProd() {
+			return fmt.Errorf("no NEXUS_API_KEY and cannot persist one to %s: %w", c.GetConfigPath(), err)
+		}
+		log.Printf("[WARN] no NEXUS_API_KEY and cannot persist one (%v); API auth stays disabled in dev", err)
+		return nil
+	}
+	c.APIKey = key
+	log.Printf("generated NEXUS_API_KEY and saved it to %s", c.GetConfigPath())
+	return nil
+}
+
+// persistAPIKey rewrites the env file with the given key, preserving every
+// other line: the file also holds operator overrides the engine does not know.
+func persistAPIKey(path, key string) error {
+	existing, _ := os.ReadFile(path)
+	var kept []string
+	for _, line := range strings.Split(string(existing), "\n") {
+		if strings.HasPrefix(strings.TrimSpace(line), "NEXUS_API_KEY=") {
+			continue
+		}
+		kept = append(kept, line)
+	}
+	content := strings.TrimRight(strings.Join(kept, "\n"), "\n")
+	if content != "" {
+		content += "\n"
+	}
+	content += "NEXUS_API_KEY=" + key + "\n"
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(path, []byte(content), 0o600)
 }
 
 // IsDev returns true when running in dev mode.

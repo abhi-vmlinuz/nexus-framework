@@ -67,7 +67,7 @@ func VerifyChecksum(filePath, checksumsTxtPath, expectedName string) error {
 	}
 
 	lines := strings.Split(string(data), "\n")
-	
+
 	for _, line := range lines {
 		parts := strings.Fields(line)
 		if len(parts) >= 2 {

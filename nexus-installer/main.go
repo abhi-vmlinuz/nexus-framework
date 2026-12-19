@@ -1,14 +1,15 @@
 package main
 
 import (
+	"flag"
 	"fmt"
 	"os"
 	"path/filepath"
 
+	"github.com/abhi-vmlinuz/nexus-framework/nexus-installer/internal"
 	"github.com/charmbracelet/bubbles/spinner"
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
-	"github.com/abhi-vmlinuz/nexus-framework/nexus-installer/internal"
 	"strings"
 )
 
@@ -29,8 +30,80 @@ func (lw logWriter) Write(p []byte) (n int, err error) {
 	return len(p), nil
 }
 
+// detectRepoRoot finds the source checkout the installer runs from.
+// It honours NEXUS_REPO_ROOT, then walks up from the working directory
+// looking for nexus-engine. Returns "" when no checkout is found, so the
+// caller can fail with a clear message instead of building in /nexus-engine.
+func detectRepoRoot() string {
+	if p := os.Getenv("NEXUS_REPO_ROOT"); p != "" {
+		return p
+	}
+	dir, err := os.Getwd()
+	if err != nil {
+		return ""
+	}
+	for i := 0; i < 4; i++ {
+		if _, err := os.Stat(filepath.Join(dir, "nexus-engine")); err == nil {
+			return dir
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			break
+		}
+		dir = parent
+	}
+	return ""
+}
+
 func main() {
 	m := NewModel()
+
+	// Headless mode: the TUI needs a real terminal, which SSH-driven nodes
+	// do not have. Every phase is the same code path, just without the UI.
+	nonInteractive := flag.Bool("non-interactive", false, "run every phase without the TUI")
+	mode := flag.String("mode", "", "dev or prod (default dev)")
+	redis := flag.String("redis", "", "nerdctl or host (default nerdctl)")
+	registry := flag.String("registry", "", "local, dockerhub, ghcr, ecr or custom (default local)")
+	registryURL := flag.String("registry-url", "", "registry URL (custom/ecr)")
+	registryUser := flag.String("registry-user", "", "registry username")
+	registryPass := flag.String("registry-pass", "", "registry password or token")
+	enginePort := flag.String("engine-port", "", "engine port (default 8081)")
+	agentPort := flag.String("agent-port", "", "node agent port (default 50051)")
+	flag.Parse()
+
+	if *mode != "" {
+		m.Mode = *mode
+	}
+	if *redis != "" {
+		m.RedisBackend = *redis
+	}
+	if *registry != "" {
+		m.RegistryType = *registry
+	}
+	if *registryURL != "" {
+		m.RegistryURL = *registryURL
+	}
+	if *registryUser != "" {
+		m.RegistryUser = *registryUser
+	}
+	if *registryPass != "" {
+		m.RegistryPass = *registryPass
+	}
+	if *enginePort != "" {
+		m.EnginePort = *enginePort
+	}
+	if *agentPort != "" {
+		m.AgentPort = *agentPort
+	}
+
+	if *nonInteractive {
+		if err := runHeadless(m); err != nil {
+			fmt.Fprintf(os.Stderr, "\nInstallation failed: %v\n", err)
+			os.Exit(1)
+		}
+		return
+	}
+
 	p := tea.NewProgram(m, tea.WithAltScreen())
 	internal.GlobalOutputWriter = logWriter{program: p}
 
@@ -54,6 +127,40 @@ func main() {
 
 func (m Model) Init() tea.Cmd {
 	return m.Spinner.Tick
+}
+
+// runHeadless executes every installation phase without the TUI, for
+// headless nodes: `nexus-installer --non-interactive [--mode prod ...]`.
+func runHeadless(m Model) error {
+	if m.Mode != "dev" && m.Mode != "prod" {
+		return fmt.Errorf("invalid --mode %q (dev or prod)", m.Mode)
+	}
+	if m.RedisBackend != "nerdctl" && m.RedisBackend != "host" {
+		return fmt.Errorf("invalid --redis %q (nerdctl or host)", m.RedisBackend)
+	}
+	switch m.RegistryType {
+	case "local", "dockerhub", "ghcr", "ecr", "custom":
+	default:
+		return fmt.Errorf("invalid --registry %q", m.RegistryType)
+	}
+	fmt.Printf("Nexus installer (non-interactive): mode=%s redis=%s registry=%s engine-port=%s\\n",
+		m.Mode, m.RedisBackend, m.RegistryType, m.EnginePort)
+	for step := 0; ; step++ {
+		msg := m.runInstallation(step)()
+		switch v := msg.(type) {
+		case taskProgressMsg:
+			if log := strings.TrimSpace(v.log); log != "" {
+				fmt.Printf("%s\\n%s\\n", v.task, log)
+			} else {
+				fmt.Println(v.task)
+			}
+		case installErrorMsg:
+			return v.err
+		case installCompleteMsg:
+			fmt.Println("Installation complete.")
+			return nil
+		}
+	}
 }
 
 type installErrorMsg struct{ err error }
@@ -226,7 +333,9 @@ func (m Model) runInstallation(step int) tea.Cmd {
 			{"Phase 1/13: Installing system packages...", func() (string, error) { return internal.InstallPackages(m.RedisBackend) }},
 			{"Phase 2/13: Setting up k3s...", func() (string, error) { return internal.InstallK3s(m.K8sNamespace) }},
 			{"Phase 3/13: Configuring nerdctl & permissions...", func() (string, error) { return internal.InstallNerdctl(user) }},
-			{"Phase 4/13: Configuring registry...", func() (string, error) { return internal.SetupRegistry(m.RegistryType, m.RegistryURL, m.RegistryUser, m.RegistryPass) }},
+			{"Phase 4/13: Configuring registry...", func() (string, error) {
+				return internal.SetupRegistry(m.RegistryType, m.RegistryURL, m.RegistryUser, m.RegistryPass)
+			}},
 			{"Phase 5/13: Deploying Redis...", func() (string, error) { return internal.InstallRedis(m.RedisBackend, m.RedisURL) }},
 			{"Phase 6/13: Setting up WireGuard...", func() (string, error) {
 				if m.Mode == "prod" {
@@ -235,19 +344,13 @@ func (m Model) runInstallation(step int) tea.Cmd {
 				return "Skipped (Dev mode)", nil
 			}},
 			{"Phase 7/13: Building & installing Nexus binaries...", func() (string, error) {
-				cwd, _ := os.Getwd()
-				repoRoot := cwd
-				// Detect repo root by looking for nexus-engine
-				for i := 0; i < 3; i++ {
-					if _, err := os.Stat(filepath.Join(repoRoot, "nexus-engine")); err == nil {
-						break
-					}
-					repoRoot = filepath.Dir(repoRoot)
-				}
-				return internal.BuildAndInstallBinaries(repoRoot)
+				return internal.BuildAndInstallBinaries(detectRepoRoot())
 			}},
 			{"Phase 8/13: Generating mTLS certificates...", func() (string, error) {
-				return internal.SetupMTLSCertificates(m.Mode)
+				// Always generate (idempotently): in prod the services refuse
+				// to run without certs, and having them in dev means a later
+				// switch to prod only needs the env flip.
+				return internal.SetupMTLSCertificates("prod")
 			}},
 			{"Phase 9/13: Writing Nexus configuration...", func() (string, error) {
 				conf := internal.Config{
@@ -272,15 +375,7 @@ func (m Model) runInstallation(step int) tea.Cmd {
 				return internal.SetupNerdctlSudo(os.Getenv("SUDO_USER"))
 			}},
 			{"Phase 11/13: Deploying Prometheus & Grafana...", func() (string, error) {
-				cwd, _ := os.Getwd()
-				repoRoot := cwd
-				for i := 0; i < 3; i++ {
-					if _, err := os.Stat(filepath.Join(repoRoot, "nexus-engine")); err == nil {
-						break
-					}
-					repoRoot = filepath.Dir(repoRoot)
-				}
-				return internal.SetupMonitoring(m.EnginePort, repoRoot)
+				return internal.SetupMonitoring(m.EnginePort, detectRepoRoot())
 			}},
 			{"Phase 12/13: Applying Network Policies...", func() (string, error) {
 				return internal.SetupNetworkPolicies(m.Mode, m.K8sNamespace)
@@ -318,7 +413,7 @@ func (m *Model) setupCredentialInputs() {
 	m.Inputs[0] = textinput.New()
 	m.Inputs[0].Placeholder = "Username"
 	m.Inputs[0].Focus()
-	
+
 	m.Inputs[1] = textinput.New()
 	m.Inputs[1].Placeholder = "Password / Token"
 	m.Inputs[1].EchoMode = textinput.EchoPassword
@@ -331,7 +426,7 @@ func (m *Model) setupPortInputs() {
 	m.Inputs[0].Placeholder = "Engine Port"
 	m.Inputs[0].SetValue("8081")
 	m.Inputs[0].Focus()
-	
+
 	m.Inputs[1] = textinput.New()
 	m.Inputs[1].Placeholder = "Agent Port"
 	m.Inputs[1].SetValue("50051")

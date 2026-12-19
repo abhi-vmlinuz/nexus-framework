@@ -34,25 +34,25 @@ type ToolingInfo struct {
 
 // ContainerBuildResult captures the build outcome for a single container.
 type ContainerBuildResult struct {
-	Name      string        `json:"name"`
-	Image     string        `json:"image,omitempty"`
-	Status    string        `json:"status"` // built | pre-built | pulled | failed
-	Ports     []int         `json:"ports,omitempty"`
-	Duration  time.Duration `json:"duration_ms"`
-	Error     string        `json:"error,omitempty"`
-	BuildLog  string        `json:"-"` // excluded from JSON, fetched via /build-logs
+	Name     string        `json:"name"`
+	Image    string        `json:"image,omitempty"`
+	Status   string        `json:"status"` // built | pre-built | pulled | failed
+	Ports    []int         `json:"ports,omitempty"`
+	Duration time.Duration `json:"duration_ms"`
+	Error    string        `json:"error,omitempty"`
+	BuildLog string        `json:"-"` // excluded from JSON, fetched via /build-logs
 }
 
 // BuildResult is returned after a build operation.
 type BuildResult struct {
-	Image      string                  `json:"image"`
-	Tag        string                  `json:"tag"`
-	Ports      []int                   `json:"ports"`
-	Duration   time.Duration           `json:"duration_ms"`
-	BuildLog   string                  `json:"-"` // excluded from JSON, fetched via /build-logs
-	StartedAt  time.Time               `json:"started_at"`
-	Containers []ContainerBuildResult  `json:"containers,omitempty"`
-	Tooling    ToolingInfo             `json:"tooling"`
+	Image      string                 `json:"image"`
+	Tag        string                 `json:"tag"`
+	Ports      []int                  `json:"ports"`
+	Duration   time.Duration          `json:"duration_ms"`
+	BuildLog   string                 `json:"-"` // excluded from JSON, fetched via /build-logs
+	StartedAt  time.Time              `json:"started_at"`
+	Containers []ContainerBuildResult `json:"containers,omitempty"`
+	Tooling    ToolingInfo            `json:"tooling"`
 }
 
 // RegistryAuthInfo captures registry authentication status.

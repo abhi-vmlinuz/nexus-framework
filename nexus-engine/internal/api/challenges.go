@@ -22,13 +22,13 @@ func newChallengeHandler(d Deps) *challengeHandler { return &challengeHandler{d:
 
 // CreateChallengeRequest is the body for POST /api/v1/challenges.
 type CreateChallengeRequest struct {
-	Name           string               `json:"name" binding:"required"`
-	DockerfilePath string               `json:"dockerfile_path"`
-	ComposePath    string               `json:"compose_path"`
-	TTLMinutes     int                  `json:"ttl_minutes"`
-	Ports          []int                `json:"ports"`
+	Name           string `json:"name" binding:"required"`
+	DockerfilePath string `json:"dockerfile_path"`
+	ComposePath    string `json:"compose_path"`
+	TTLMinutes     int    `json:"ttl_minutes"`
+	Ports          []int  `json:"ports"`
 	// Multi-container support.
-	Containers     []state.ContainerSpec `json:"containers"`
+	Containers []state.ContainerSpec `json:"containers"`
 	// Single-container overrides.
 	Resources       *state.Resources      `json:"resources,omitempty"`
 	ReadinessProbe  *state.ReadinessProbe `json:"readiness_probe,omitempty"`
@@ -37,32 +37,32 @@ type CreateChallengeRequest struct {
 
 // ChallengeResponse is the unified response wrapper for challenge creation.
 type ChallengeResponse struct {
-	Challenge state.Challenge           `json:"challenge"`
-	Build     BuildMetadata             `json:"build"`
+	Challenge state.Challenge `json:"challenge"`
+	Build     BuildMetadata   `json:"build"`
 }
 
 // BuildMetadata captures the build outcome for the API response.
 type BuildMetadata struct {
-	Status       string                        `json:"status"` // success | partial_failure | full_failure | skipped
-	StartedAt    string                        `json:"started_at,omitempty"`
-	CompletedAt  string                        `json:"completed_at,omitempty"`
-	DurationMs   int64                         `json:"duration_ms,omitempty"`
-	Registry     string                        `json:"registry"`
-	RegistryAuth registry.RegistryAuthInfo     `json:"registry_auth"`
-	Tooling      registry.ToolingInfo          `json:"tooling,omitempty"`
-	Ready        bool                          `json:"ready_for_deployment"`
-	Containers   []ContainerBuildMetadata      `json:"containers"`
-	RetryInfo    *RetryInfo                    `json:"retry_info,omitempty"`
+	Status       string                    `json:"status"` // success | partial_failure | full_failure | skipped
+	StartedAt    string                    `json:"started_at,omitempty"`
+	CompletedAt  string                    `json:"completed_at,omitempty"`
+	DurationMs   int64                     `json:"duration_ms,omitempty"`
+	Registry     string                    `json:"registry"`
+	RegistryAuth registry.RegistryAuthInfo `json:"registry_auth"`
+	Tooling      registry.ToolingInfo      `json:"tooling,omitempty"`
+	Ready        bool                      `json:"ready_for_deployment"`
+	Containers   []ContainerBuildMetadata  `json:"containers"`
+	RetryInfo    *RetryInfo                `json:"retry_info,omitempty"`
 }
 
 // ContainerBuildMetadata is per-container build info in the API response.
 type ContainerBuildMetadata struct {
-	Name     string `json:"name"`
-	Image    string `json:"image,omitempty"`
-	Status   string `json:"status"` // built | pre-built | pulled | failed
-	DurationMs int64 `json:"duration_ms,omitempty"`
-	Ports    []int  `json:"ports,omitempty"`
-	Error    string `json:"error,omitempty"`
+	Name       string `json:"name"`
+	Image      string `json:"image,omitempty"`
+	Status     string `json:"status"` // built | pre-built | pulled | failed
+	DurationMs int64  `json:"duration_ms,omitempty"`
+	Ports      []int  `json:"ports,omitempty"`
+	Error      string `json:"error,omitempty"`
 }
 
 // RetryInfo is included on partial/full failure responses.
@@ -75,10 +75,10 @@ type RetryInfo struct {
 
 // FailureResponse is returned on build failures.
 type FailureResponse struct {
-	Error      string        `json:"error"`
-	Message    string        `json:"message"`
-	Build      BuildMetadata `json:"build"`
-	RetryInfo  *RetryInfo    `json:"retry_info,omitempty"`
+	Error     string        `json:"error"`
+	Message   string        `json:"message"`
+	Build     BuildMetadata `json:"build"`
+	RetryInfo *RetryInfo    `json:"retry_info,omitempty"`
 }
 
 // buildMetadataFromResult converts a registry.BuildResult into API response metadata.
@@ -205,9 +205,15 @@ func (h *challengeHandler) Create(c *gin.Context) {
 
 	// Validate: must supply exactly one of dockerfile_path, compose_path, or containers[].
 	provided := 0
-	if req.DockerfilePath != "" { provided++ }
-	if req.ComposePath != ""    { provided++ }
-	if len(req.Containers) > 0  { provided++ }
+	if req.DockerfilePath != "" {
+		provided++
+	}
+	if req.ComposePath != "" {
+		provided++
+	}
+	if len(req.Containers) > 0 {
+		provided++
+	}
 	if provided == 0 {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "must supply one of: dockerfile_path, compose_path, or containers[]"})
 		return
@@ -330,7 +336,10 @@ func (h *challengeHandler) Create(c *gin.Context) {
 		var containerMeta []ContainerBuildMetadata
 		for _, ct := range req.Containers {
 			for _, p := range ct.Ports {
-				if !seen[p] { seen[p] = true; allPorts = append(allPorts, p) }
+				if !seen[p] {
+					seen[p] = true
+					allPorts = append(allPorts, p)
+				}
 			}
 			containerMeta = append(containerMeta, ContainerBuildMetadata{
 				Name:   ct.Name,

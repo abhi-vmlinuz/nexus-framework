@@ -87,6 +87,13 @@ func LoadConfig() (*Config, error) {
 		return nil, fmt.Errorf("invalid config JSON at %s: %w", path, err)
 	}
 
+	// NEXUS_API_KEY wins over the file so CI and ops can inject it without
+	// rewriting ~/.config/nexus/config.json (previously it only applied when
+	// the file was missing, which made every call 401 confusingly).
+	if v := os.Getenv("NEXUS_API_KEY"); v != "" {
+		cfg.APIKey = v
+	}
+
 	// Validate required fields
 	if cfg.Engine.URL == "" {
 		return nil, fmt.Errorf("config error: engine.url is required")

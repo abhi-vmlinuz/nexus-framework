@@ -12,6 +12,10 @@
 
 set -euo pipefail
 
+# Repo layout: used by the build phase and later phases (deploy/ sits in the repo root).
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(dirname "$SCRIPT_DIR")"
+
 RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'
 CYAN='\033[0;36m'; BOLD='\033[1m'; NC='\033[0m'
 
@@ -70,6 +74,7 @@ resolve_pkg() {
         ipset)       echo "ipset" ;;
         ca-certs)    echo "ca-certificates" ;;
         kernel-dev)  echo "linux-headers-$(uname -r)" ;;
+        rust)        echo "rustc" ;;
         *)           echo "$pkg" ;;
       esac ;;
     dnf|yum)
@@ -272,19 +277,19 @@ fi
 banner "Phase X: Build Nexus Components"
 
 # Build nexus-engine (Go)
-if [[ ! -f "$REPO_ROOT/nexus-engine/nexus-engine" ]]; then
+if [[ -d "$REPO_ROOT/nexus-engine" && ! -f "$REPO_ROOT/nexus-engine/nexus-engine" ]]; then
   info "Building nexus-engine..."
   (cd "$REPO_ROOT/nexus-engine" && go build -o nexus-engine) || die "Failed to build nexus-engine"
 fi
 
 # Build CLI (Go)
-if [[ ! -f "$REPO_ROOT/nexus-cli/nexus" ]]; then
+if [[ -d "$REPO_ROOT/nexus-cli" && ! -f "$REPO_ROOT/nexus-cli/nexus" ]]; then
   info "Building nexus-cli..."
   (cd "$REPO_ROOT/nexus-cli" && go build -o nexus) || die "Failed to build nexus-cli"
 fi
 
 # Build node agent (Rust)
-if [[ ! -f "$REPO_ROOT/nexus-node-agent/target/release/nexus-node-agent" ]]; then
+if [[ -d "$REPO_ROOT/nexus-node-agent" && ! -f "$REPO_ROOT/nexus-node-agent/target/release/nexus-node-agent" ]]; then
   info "Building nexus-node-agent..."
   (cd "$REPO_ROOT/nexus-node-agent" && cargo build --release) || die "Failed to build node agent"
 fi
@@ -351,6 +356,19 @@ if ! command -v nerdctl &>/dev/null; then
   rm -rf "$TMPDIR"
 fi
 ok "nerdctl: $(nerdctl --version)"
+
+# CNI plugins for nerdctl's bridge network: k3s ships only a subset
+# (no tuning), and nerdctl dies without them when starting containers.
+if [[ ! -x /opt/cni/bin/bridge || ! -x /opt/cni/bin/tuning ]]; then
+  info "Installing CNI plugins…"
+  NA="amd64"; [[ "$ARCH" == "aarch64" ]] && NA="arm64"
+  TMPDIR=$(mktemp -d)
+  curl -fsSL "https://github.com/containernetworking/plugins/releases/download/v1.10.0/cni-plugins-linux-${NA}-v1.10.0.tgz" -o "$TMPDIR/cni.tgz"
+  mkdir -p /opt/cni/bin
+  tar -xzf "$TMPDIR/cni.tgz" -C /opt/cni/bin
+  rm -rf "$TMPDIR"
+fi
+ok "CNI plugins: $(ls /opt/cni/bin | wc -l) in /opt/cni/bin"
 
 # --- Phase 3.1: Permissions (Nexus Group) -------------------------------------
 banner "Phase 3.1: Permissions"
@@ -581,8 +599,6 @@ fi
 
 # ─── Phase 7: Nexus binaries ──────────────────────────────────────────────────
 banner "Phase 7: Nexus Binaries"
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO_ROOT="$(dirname "$SCRIPT_DIR")"
 
 install_if_exists() {
   local src="$1" dst="$2" name="$3"

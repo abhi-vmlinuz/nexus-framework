@@ -50,7 +50,7 @@ func InitializeInstaller() (string, error) {
 		return "", fmt.Errorf("sudo privileges required. Please run via build-installer.sh or run 'sudo -v' first")
 	}
 	// Init log file
-	_, err := RunCommand("sudo touch /var/log/nexus-install.log && sudo chmod 666 /var/log/nexus-install.log")
+	_, err := RunCommand("sudo touch /var/log/nexus-install.log && sudo chmod 600 /var/log/nexus-install.log")
 	if err != nil {
 		return "", fmt.Errorf("failed to init log file: %w", err)
 	}
@@ -201,11 +201,29 @@ func InstallCompilers() error {
 func InstallK3s(namespace string) (string, error) {
 	out := ""
 	if _, err := RunCommand("command -v k3s"); err != nil {
-		o, err := RunCommand("curl -sfL https://get.k3s.io | INSTALL_K3S_EXEC=\"--disable=traefik\" sh -")
+		// get.k3s.io installs a service and writes to /etc: it needs root even
+		// though the rest of the installer only assumes sudo.
+		o, err := RunCommand("curl -sfL https://get.k3s.io | sudo INSTALL_K3S_EXEC=\"--disable=traefik\" sh -")
 		if err != nil {
 			return o, err
 		}
 		out += o
+	}
+	// The API server needs a moment after a fresh install; kubectl calls
+	// before that fail the whole install with an unhelpful error.
+	ready := false
+	for i := 0; i < 30; i++ {
+		if _, err := RunCommand("sudo /usr/local/bin/k3s kubectl get nodes"); err == nil {
+			ready = true
+			break
+		}
+		RunCommand("sleep 2")
+	}
+	if !ready {
+		return out, fmt.Errorf("k3s API not ready after 60s")
+	}
+	if o, err := RunCommand("sudo /usr/local/bin/k3s kubectl wait --for=condition=Ready node --all --timeout=120s"); err != nil {
+		return out + o, fmt.Errorf("k3s node not Ready: %w", err)
 	}
 	o, err := RunCommand(fmt.Sprintf("sudo /usr/local/bin/k3s kubectl create namespace %s --dry-run=client -o yaml | sudo /usr/local/bin/k3s kubectl apply -f -", namespace))
 	return out + o, err
@@ -214,14 +232,14 @@ func InstallK3s(namespace string) (string, error) {
 // InstallNerdctl handles Phase 3
 func InstallNerdctl(user string) (string, error) {
 	out := ""
+	arch := "amd64"
+	if o, err := RunCommand("uname -m"); err == nil && strings.TrimSpace(o) == "aarch64" {
+		arch = "arm64"
+	}
 	if _, err := RunCommand("command -v nerdctl"); err != nil {
-		arch := "amd64"
-		if out, err := RunCommand("uname -m"); err == nil && strings.TrimSpace(out) == "aarch64" {
-			arch = "arm64"
-		}
 		cmd := fmt.Sprintf(`NV="1.7.6"; NA="%s"; TMPDIR=$(mktemp -d); 
 		curl -fsSL "https://github.com/containerd/nerdctl/releases/download/v${NV}/nerdctl-full-${NV}-linux-${NA}.tar.gz" -o "$TMPDIR/nerdctl.tar.gz";
-		sudo tar -xzf "$TMPDIR/nerdctl.tar.gz" -C /usr/local bin/nerdctl;
+		sudo tar -xzf "$TMPDIR/nerdctl.tar.gz" -C /usr/local bin/nerdctl bin/buildkitd bin/buildctl;
 		rm -rf "$TMPDIR"`, arch)
 		o, err := RunCommand(cmd)
 		if err != nil {
@@ -230,9 +248,83 @@ func InstallNerdctl(user string) (string, error) {
 		out += o
 	}
 	RunCommand("sudo ln -sf /usr/local/bin/nerdctl /usr/bin/nerdctl")
+
+	// CNI plugins: nerdctl's default bridge network needs them in /opt/cni/bin
+	// (bridge, host-local, loopback, portmap, firewall, tuning). k3s ships only
+	// a subset, so a fresh node dies with `needs CNI plugin "bridge"`.
+	if _, err := RunCommand("test -x /opt/cni/bin/bridge -a -x /opt/cni/bin/tuning"); err != nil {
+		cmd := fmt.Sprintf(`NA="%s"; V="v1.10.0"; TMPDIR=$(mktemp -d);
+		curl -fsSL "https://github.com/containernetworking/plugins/releases/download/${V}/cni-plugins-linux-${NA}-${V}.tgz" -o "$TMPDIR/cni.tgz";
+		sudo mkdir -p /opt/cni/bin;
+		sudo tar -xzf "$TMPDIR/cni.tgz" -C /opt/cni/bin;
+		rm -rf "$TMPDIR"`, arch)
+		o, err := RunCommand(cmd)
+		if err != nil {
+			return o, err
+		}
+		out += o
+	}
+
+	// BuildKit: the backend of `nerdctl build` (challenge images). The
+	// binaries may be missing even when nerdctl is installed, so check them
+	// separately from the nerdctl block above.
+	if _, err := RunCommand("command -v buildkitd buildctl"); err != nil {
+		cmd := fmt.Sprintf(`NV="1.7.6"; NA="%s"; TMPDIR=$(mktemp -d);
+		curl -fsSL "https://github.com/containerd/nerdctl/releases/download/v${NV}/nerdctl-full-${NV}-linux-${NA}.tar.gz" -o "$TMPDIR/nerdctl.tar.gz";
+		sudo tar -xzf "$TMPDIR/nerdctl.tar.gz" -C /usr/local bin/buildkitd bin/buildctl;
+		rm -rf "$TMPDIR"`, arch)
+		o, err := RunCommand(cmd)
+		if err != nil {
+			return o, err
+		}
+		out += o
+	}
+	// nerdctl looks for the socket at /run/buildkit/buildkitd.sock.
+	os.WriteFile("/tmp/buildkitd.service", []byte(`[Unit]
+Description=BuildKit
+[Service]
+ExecStart=/usr/local/bin/buildkitd --addr unix:///run/buildkit/buildkitd.sock
+Restart=always
+[Install]
+WantedBy=multi-user.target
+`), 0644)
+	RunCommand("sudo mv /tmp/buildkitd.service /etc/systemd/system/buildkitd.service")
+	RunCommand("sudo systemctl daemon-reload")
+	RunCommand("sudo systemctl enable --now buildkitd")
+
 	RunCommand(fmt.Sprintf("sudo groupadd -f nexus && sudo usermod -aG nexus %s", user))
 	o2, err := RunCommand("sudo chown root:nexus /run/k3s/containerd/containerd.sock && sudo chmod 660 /run/k3s/containerd/containerd.sock")
 	out += o2
+
+	// k3s recreates the socket root:root on every restart, so reapply the
+	// group after the fact with a path unit (mirrors deploy/setup.sh).
+	socketFixSvc := `[Unit]
+Description=Fix Nexus Containerd Socket Permissions
+After=k3s.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/chown root:nexus /run/k3s/containerd/containerd.sock
+ExecStart=/usr/bin/chmod 660 /run/k3s/containerd/containerd.sock
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target
+`
+	socketFixPath := `[Unit]
+Description=Watch Nexus Containerd Socket
+
+[Path]
+PathExists=/run/k3s/containerd/containerd.sock
+
+[Install]
+WantedBy=multi-user.target
+`
+	os.WriteFile("/tmp/nexus-socket-fix.service", []byte(socketFixSvc), 0644)
+	os.WriteFile("/tmp/nexus-socket-fix.path", []byte(socketFixPath), 0644)
+	RunCommand("sudo mv /tmp/nexus-socket-fix.service /tmp/nexus-socket-fix.path /etc/systemd/system/")
+	RunCommand("sudo systemctl daemon-reload")
+	RunCommand("sudo systemctl enable --now nexus-socket-fix.path")
 
 	// BuildKit Setup (Ported from setup.sh Phase 3.5)
 	if _, err := RunCommand("systemctl is-active buildkit"); err != nil {
@@ -248,11 +340,14 @@ RestartSec=5
 
 [Install]
 WantedBy=multi-user.target`
-		os.WriteFile("/tmp/buildkit.service", []byte(bkSvc), 0644)
+		if err := os.WriteFile("/tmp/buildkit.service", []byte(bkSvc), 0644); err != nil {
+			return out, err
+		}
 		RunCommand("sudo mv /tmp/buildkit.service /etc/systemd/system/")
-		RunCommand("sudo restorecon -v /etc/systemd/system/buildkit.service")
 		RunCommand("sudo systemctl daemon-reload")
-		RunCommand("sudo systemctl enable --now buildkit")
+		if o, err := RunCommand("sudo systemctl enable --now buildkit"); err != nil {
+			return out + o, fmt.Errorf("buildkit failed to start: %w", err)
+		}
 		out += "BuildKit configured and started\n"
 	}
 
@@ -261,19 +356,39 @@ WantedBy=multi-user.target`
 
 // SetupRegistry handles Phase 4
 func SetupRegistry(regType, regURL, user, pass string) (string, error) {
+	const nerdctl = "sudo /usr/local/bin/nerdctl --address /run/k3s/containerd/containerd.sock"
 	switch regType {
 	case "local":
-		if _, err := RunCommand("sudo /usr/local/bin/nerdctl --address /run/k3s/containerd/containerd.sock ps -a | grep nexus-registry"); err == nil {
-			return "Registry already exists, skipping...", nil
+		// A stopped container named nexus-registry also matches ps -a; only
+		// skip when it is actually running, otherwise run fails on the name.
+		if _, err := RunCommand(nerdctl + " ps --filter name=nexus-registry --format '{{.Names}}' | grep -q nexus-registry"); err == nil {
+			return "Registry already running, skipping...", nil
 		}
-		return RunCommand("sudo /usr/local/bin/nerdctl --address /run/k3s/containerd/containerd.sock run -d --name nexus-registry --restart always -p 5000:5000 registry:2")
+		if _, err := RunCommand(nerdctl + " rm -f nexus-registry"); err != nil {
+			return "", err
+		}
+		out, err := RunCommand(nerdctl + " run -d --name nexus-registry --restart always -p 5000:5000 -v /var/lib/nexus-registry:/var/lib/registry registry:2")
+		if err != nil {
+			return out, err
+		}
+		// Without the mirror k3s tries HTTPS against the plain-HTTP local
+		// registry and every image pull fails. k3s reloads this file.
+		registries := "mirrors:\n  \"localhost:5000\":\n    endpoint: [\"http://localhost:5000\"]\n  \"127.0.0.1:5000\":\n    endpoint: [\"http://127.0.0.1:5000\"]\n"
+		if _, err := RunCommand("sudo mkdir -p /etc/rancher/k3s && printf '" + registries + "' | sudo tee /etc/rancher/k3s/registries.yaml > /dev/null"); err != nil {
+			return out, err
+		}
+		return out + "Registry running; containerd mirror configured for localhost:5000\n", nil
 	case "dockerhub", "ghcr":
 		if user != "" && pass != "" {
 			host := "docker.io"
 			if regType == "ghcr" {
 				host = "ghcr.io"
 			}
-			return RunCommand(fmt.Sprintf("echo %s | sudo /usr/local/bin/nerdctl --address /run/k3s/containerd/containerd.sock login %s -u %s --password-stdin", pass, host, user))
+			return RunCommandSecret(fmt.Sprintf("echo %s | sudo /usr/local/bin/nerdctl --address /run/k3s/containerd/containerd.sock login %s -u %s --password-stdin", pass, host, user))
+		}
+	case "ecr", "custom":
+		if user != "" && pass != "" && regURL != "" {
+			return RunCommandSecret(fmt.Sprintf("echo %s | sudo /usr/local/bin/nerdctl --address /run/k3s/containerd/containerd.sock login %s -u %s --password-stdin", pass, regURL, user))
 		}
 	}
 	return "No registry auth required", nil
@@ -283,12 +398,31 @@ func SetupRegistry(regType, regURL, user, pass string) (string, error) {
 func InstallRedis(backend, url string) (string, error) {
 	if backend == "nerdctl" {
 		if _, err := RunCommand("sudo /usr/local/bin/nerdctl --address /run/k3s/containerd/containerd.sock ps -a | grep nexus-redis"); err == nil {
-			return "Redis already exists, skipping...", nil
+			// A failed earlier run can leave it stopped; starting a running
+			// container is a no-op, so just ensure it is up.
+			if _, err := RunCommand("sudo /usr/local/bin/nerdctl --address /run/k3s/containerd/containerd.sock start nexus-redis"); err != nil {
+				return "", err
+			}
+			return "Redis container already existed, ensured running...", nil
 		}
 		if _, err := RunCommand("sudo mkdir -p /var/lib/nexus/redis"); err != nil {
 			return "", err
 		}
-		return RunCommand("sudo /usr/local/bin/nerdctl --address /run/k3s/containerd/containerd.sock run -d --name nexus-redis --restart always -p 6379:6379 -v /var/lib/nexus/redis:/data redis:7-alpine redis-server --appendonly yes --save \"60 1000\"")
+		// Bind loopback only: nothing outside the node (VPN peers included) has
+		// any reason to reach the engine's state store.
+		out, err := RunCommand("sudo /usr/local/bin/nerdctl --address /run/k3s/containerd/containerd.sock run -d --name nexus-redis --restart always -p 127.0.0.1:6379:6379 -v /var/lib/nexus/redis:/data redis:7-alpine redis-server --appendonly yes --save \"60 1000\"")
+		if err != nil {
+			return out, err
+		}
+		// Wait until Redis actually accepts connections before the engine
+		// starts and exits on a refused connection.
+		for i := 0; i < 15; i++ {
+			if _, err := RunCommand("sudo /usr/local/bin/nerdctl --address /run/k3s/containerd/containerd.sock exec nexus-redis redis-cli ping"); err == nil {
+				return out + "Redis ready\n", nil
+			}
+			RunCommand("sleep 1")
+		}
+		return out, fmt.Errorf("redis container started but not answering on 127.0.0.1:6379")
 	}
 	svc := "redis"
 	if _, err := RunCommand("systemctl list-unit-files redis-server.service"); err == nil {
@@ -333,6 +467,11 @@ func BuildAndInstallBinaries(repoRoot string) (string, error) {
 		releaseTag = "latest-dev"
 	}
 	baseURL := fmt.Sprintf("https://gitlab.com/api/v4/projects/abhi-vmlinuz%%2Fnexus-framework/packages/generic/nexus-framework/%s", releaseTag)
+	// Override for a private GitLab endpoint or a local mirror of the
+	// prebuilt binaries (the default package is not reliably reachable).
+	if override := os.Getenv("NEXUS_BINARY_BASE_URL"); override != "" {
+		baseURL = strings.TrimSuffix(override, "/")
+	}
 
 	binaries := []string{"nexus-engine", "nexus", "nexus-node-agent"}
 	binaryMap := map[string]string{
@@ -347,7 +486,7 @@ func BuildAndInstallBinaries(repoRoot string) (string, error) {
 	os.MkdirAll(tmpDir, 0755)
 
 	out += fmt.Sprintf("Attempting to download prebuilt binaries for %s...\n", arch)
-	
+
 	// Download checksums.txt first
 	checksumsURL := baseURL + "/checksums.txt"
 	checksumsPath := filepath.Join(tmpDir, "checksums.txt")
@@ -388,12 +527,15 @@ func BuildAndInstallBinaries(repoRoot string) (string, error) {
 		for _, bin := range binaries {
 			src := filepath.Join(tmpDir, bin)
 			dest := filepath.Join("/usr/local/bin", bin)
-			if _, err := RunCommand(fmt.Sprintf("sudo mv %s %s && sudo chmod +x %s", src, dest, dest)); err != nil {
+			if _, err := RunCommand(fmt.Sprintf("sudo install -m755 %s %s", src, dest)); err != nil {
 				return out, fmt.Errorf("failed to install %s: %w", bin, err)
 			}
 		}
 	} else {
 		// ── Fallback: Local Build ─────────────────────────────────────────────
+		if repoRoot == "" {
+			return out, fmt.Errorf("no nexus source checkout found: run the installer from the repo root (or set NEXUS_REPO_ROOT) so the binaries can be built")
+		}
 		out += "Starting local build fallback...\n"
 		out += "Installing required compiler packages (Go, Rust, Protobuf) for local compilation...\n"
 		if err := InstallCompilers(); err != nil {
@@ -406,21 +548,23 @@ func BuildAndInstallBinaries(repoRoot string) (string, error) {
 		agentPath := filepath.Join(repoRoot, "nexus-node-agent")
 
 		// Build Engine
-		_, err := RunCommand(fmt.Sprintf("cd %s && go build -o /tmp/nexus-engine ./cmd && sudo mv /tmp/nexus-engine /usr/local/bin/", enginePath))
+		// install, not mv: mv refuses when the destination is a hardlink of
+		// the source (seen with a cargo build output).
+		_, err := RunCommand(fmt.Sprintf("cd %s && go build -o /tmp/nexus-engine ./cmd && sudo install -m755 /tmp/nexus-engine /usr/local/bin/nexus-engine", enginePath))
 		if err != nil {
 			return out, fmt.Errorf("engine build failed: %w", err)
 		}
 		out += "Nexus Engine built and installed locally\n"
 
 		// Build CLI
-		_, err = RunCommand(fmt.Sprintf("cd %s && go build -o /tmp/nexus . && sudo mv /tmp/nexus /usr/local/bin/", cliPath))
+		_, err = RunCommand(fmt.Sprintf("cd %s && go build -o /tmp/nexus . && sudo install -m755 /tmp/nexus /usr/local/bin/nexus", cliPath))
 		if err != nil {
 			return out, fmt.Errorf("cli build failed: %w", err)
 		}
 		out += "Nexus CLI built and installed locally\n"
 
 		// Build Agent (Rust)
-		_, err = RunCommand(fmt.Sprintf("cd %s && cargo build --release && sudo mv target/release/nexus-node-agent /usr/local/bin/", agentPath))
+		_, err = RunCommand(fmt.Sprintf("cd %s && cargo build --release && sudo install -m755 target/release/nexus-node-agent /usr/local/bin/nexus-node-agent", agentPath))
 		if err != nil {
 			return out, fmt.Errorf("agent build failed: %w", err)
 		}
@@ -447,13 +591,14 @@ func WriteConfigFile(home string, conf Config) (string, error) {
 
 	// Generate or preserve API key (needed for both config.json and engine.env)
 	apiKey := ""
-	envPath := filepath.Join("/etc/nexus", "engine.env")
-	if existing, err := os.ReadFile(envPath); err == nil {
-		for _, line := range strings.Split(string(existing), "\n") {
-			if strings.HasPrefix(line, "NEXUS_API_KEY=") {
-				apiKey = strings.TrimPrefix(line, "NEXUS_API_KEY=")
-				break
-			}
+	// engine.env is 0600 root; the installer may run as a sudo user, so read
+	// it through sudo rather than os.ReadFile (which would fail and mint a
+	// fresh key on every re-install).
+	existingEnv, _ := RunCommand("sudo cat /etc/nexus/engine.env 2>/dev/null")
+	for _, line := range strings.Split(existingEnv, "\n") {
+		if strings.HasPrefix(line, "NEXUS_API_KEY=") {
+			apiKey = strings.TrimSpace(strings.TrimPrefix(line, "NEXUS_API_KEY="))
+			break
 		}
 	}
 	if apiKey == "" {
@@ -532,6 +677,26 @@ NEXUS_ARTIFACT_ROOT=/var/lib/nexus/artifacts
 NEXUS_MAX_SESSIONS=250
 `, conf.Mode, conf.EnginePort, conf.RedisURL, conf.K8sNamespace, conf.RegistryURL, conf.RegistryType, conf.RegistryUser, conf.RegistryPass, conf.NodeAgentAddr, insecure, apiKey)
 
+	// Keep keys this installer does not manage (NEXUS_WG_ENDPOINT,
+	// NEXUS_WS_PROXY_ADDR, per-machine overrides) instead of dropping them.
+	managed := map[string]bool{}
+	for _, line := range strings.Split(envContent, "\n") {
+		if k, _, ok := strings.Cut(line, "="); ok {
+			managed[k] = true
+		}
+	}
+	for _, line := range strings.Split(existingEnv, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		k, _, ok := strings.Cut(line, "=")
+		if !ok || managed[k] {
+			continue
+		}
+		envContent += line + "\n"
+	}
+
 	if _, err := RunCommand("sudo mkdir -p /var/lib/nexus/artifacts && sudo chmod 755 /var/lib/nexus/artifacts"); err != nil {
 		return "", err
 	}
@@ -562,23 +727,42 @@ func SetupMTLSCertificates(mode string) (string, error) {
 	certDir := "/etc/nexus"
 	RunCommand("sudo mkdir -p " + certDir)
 
-	// Generate CA (v3 CA certificate)
-	RunCommand(fmt.Sprintf("sudo openssl req -x509 -newkey rsa:4096 -days 3650 -nodes -keyout %s/ca.key -out %s/ca.crt -subj '/CN=Nexus Root CA' -addext 'basicConstraints=critical,CA:TRUE'", certDir, certDir))
+	// Idempotent: keep an existing CA so a re-run cannot invalidate certs
+	// that are already deployed.
+	if _, err := RunCommand(fmt.Sprintf("sudo test -f %s/ca.crt", certDir)); err != nil {
+		if out, err := RunCommand(fmt.Sprintf("sudo openssl req -x509 -newkey rsa:4096 -days 3650 -nodes -keyout %s/ca.key -out %s/ca.crt -subj '/CN=Nexus Root CA' -addext 'basicConstraints=critical,CA:TRUE'", certDir, certDir)); err != nil {
+			return out, err
+		}
+	}
 
-	// Generate Server Cert (Node Agent) - v3 server certificate
-	RunCommand(fmt.Sprintf("sudo openssl req -newkey rsa:4096 -nodes -keyout %s/agent-server.key -out %s/agent-server.csr -subj '/CN=localhost' -addext 'subjectAltName=DNS:localhost'", certDir, certDir))
-	RunCommand("echo 'subjectAltName=DNS:localhost' > /tmp/agent-server-ext.txt")
-	RunCommand(fmt.Sprintf("sudo openssl x509 -req -in %s/agent-server.csr -CA %s/ca.crt -CAkey %s/ca.key -CAcreateserial -out %s/agent-server.crt -days 365 -extfile /tmp/agent-server-ext.txt", certDir, certDir, certDir, certDir))
-	RunCommand("rm -f /tmp/agent-server-ext.txt")
+	// Server cert (node agent). The engine dials localhost:50051, so the SAN
+	// must cover the name it dials or Go's TLS verification fails.
+	extFile := "/tmp/nexus-agent-ext.txt"
+	os.WriteFile(extFile, []byte("subjectAltName=DNS:localhost,IP:127.0.0.1\nextendedKeyUsage=serverAuth\n"), 0644)
+	if out, err := RunCommand(fmt.Sprintf("sudo openssl req -newkey rsa:4096 -nodes -keyout %s/agent-server.key -out %s/agent-server.csr -subj '/CN=localhost'", certDir, certDir)); err != nil {
+		return out, err
+	}
+	if out, err := RunCommand(fmt.Sprintf("sudo openssl x509 -req -in %s/agent-server.csr -CA %s/ca.crt -CAkey %s/ca.key -CAcreateserial -out %s/agent-server.crt -days 365 -extfile %s", certDir, certDir, certDir, certDir, extFile)); err != nil {
+		return out, err
+	}
+	os.Remove(extFile)
 
-	// Generate Client Cert (Engine) - v3 client certificate
-	RunCommand(fmt.Sprintf("sudo openssl req -newkey rsa:4096 -nodes -keyout %s/agent-client.key -out %s/agent-client.csr -subj '/CN=nexus-engine' -addext 'subjectAltName=DNS:nexus-engine'", certDir, certDir))
-	RunCommand("echo 'subjectAltName=DNS:nexus-engine' > /tmp/agent-client-ext.txt")
-	RunCommand(fmt.Sprintf("sudo openssl x509 -req -in %s/agent-client.csr -CA %s/ca.crt -CAkey %s/ca.key -CAcreateserial -out %s/agent-client.crt -days 365 -extfile /tmp/agent-client-ext.txt", certDir, certDir, certDir, certDir))
-	RunCommand("rm -f /tmp/agent-client-ext.txt")
+	// Client cert (engine).
+	extFile = "/tmp/nexus-client-ext.txt"
+	os.WriteFile(extFile, []byte("extendedKeyUsage=clientAuth\n"), 0644)
+	if out, err := RunCommand(fmt.Sprintf("sudo openssl req -newkey rsa:4096 -nodes -keyout %s/agent-client.key -out %s/agent-client.csr -subj '/CN=nexus-engine'", certDir, certDir)); err != nil {
+		return out, err
+	}
+	if out, err := RunCommand(fmt.Sprintf("sudo openssl x509 -req -in %s/agent-client.csr -CA %s/ca.crt -CAkey %s/ca.key -CAserial %s/ca.srl -out %s/agent-client.crt -days 365 -extfile %s", certDir, certDir, certDir, certDir, certDir, extFile)); err != nil {
+		return out, err
+	}
+	os.Remove(extFile)
+	RunCommand(fmt.Sprintf("sudo rm -f %s/*.csr", certDir))
 
-	// Permissions
-	RunCommand(fmt.Sprintf("sudo chmod 600 %s/*.key %s/*.crt", certDir, certDir))
+	// Keys are root-only; certs are public material.
+	if out, err := RunCommand(fmt.Sprintf("sudo chmod 600 %s/*.key && sudo chmod 644 %s/*.crt", certDir, certDir)); err != nil {
+		return out, err
+	}
 
 	return "mTLS certificates generated in " + certDir, nil
 }
@@ -598,14 +782,18 @@ After=network.target
 Type=simple
 ExecStart=/usr/local/bin/nexus-node-agent
 Restart=on-failure
+RestartSec=5
 Environment=NEXUS_MODE=%s
 Environment=NODE_AGENT_LISTEN_ADDR=127.0.0.1:50051
 Environment=NODE_AGENT_INSECURE=%s
 Environment=NODE_AGENT_TLS_CERT=/etc/nexus/agent-server.crt
 Environment=NODE_AGENT_TLS_KEY=/etc/nexus/agent-server.key
 Environment=NODE_AGENT_CA_CERT=/etc/nexus/ca.crt
-AmbientCapabilities=CAP_NET_ADMIN
-CapabilityBoundingSet=CAP_NET_ADMIN
+Environment=RUST_LOG=nexus_node_agent=info,info
+AmbientCapabilities=CAP_NET_ADMIN CAP_NET_RAW
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW
+StandardOutput=journal
+SyslogIdentifier=nexus-node-agent
 
 [Install]
 WantedBy=multi-user.target`, mode, insecure)
@@ -613,7 +801,7 @@ WantedBy=multi-user.target`, mode, insecure)
 	engineSvc := fmt.Sprintf(`[Unit]
 Description=Nexus Framework Engine
 Wants=k3s.service
-After=network.target redis.service nexus-node-agent.service k3s.service
+After=network.target nexus-node-agent.service k3s.service
 
 [Service]
 Type=simple
@@ -628,15 +816,36 @@ Environment=CONTAINERD_NAMESPACE=k8s.io
 [Install]
 WantedBy=multi-user.target`)
 
-	os.WriteFile("/tmp/nexus-node-agent.service", []byte(agentSvc), 0644)
-	os.WriteFile("/tmp/nexus-engine.service", []byte(engineSvc), 0644)
+	if err := os.WriteFile("/tmp/nexus-node-agent.service", []byte(agentSvc), 0644); err != nil {
+		return "", err
+	}
+	if err := os.WriteFile("/tmp/nexus-engine.service", []byte(engineSvc), 0644); err != nil {
+		return "", err
+	}
 
 	RunCommand("sudo mv /tmp/nexus-node-agent.service /etc/systemd/system/")
 	RunCommand("sudo mv /tmp/nexus-engine.service /etc/systemd/system/")
-	RunCommand("sudo restorecon -v /etc/systemd/system/nexus-*.service")
+	// restorecon only exists on SELinux distros (Fedora/RHEL); on Ubuntu the
+	// unguarded call printed "command not found" into the install log.
+	if _, err := RunCommand("command -v restorecon"); err == nil {
+		RunCommand("sudo restorecon -v /etc/systemd/system/nexus-*.service")
+	}
 	RunCommand("sudo systemctl daemon-reload")
 	RunCommand("sudo systemctl enable nexus-node-agent nexus-engine")
-	return RunCommand("sudo systemctl restart nexus-node-agent nexus-engine")
+	if o, err := RunCommand("sudo systemctl restart nexus-node-agent"); err != nil {
+		return o, fmt.Errorf("node agent failed to start: %w", err)
+	}
+	if o, err := RunCommand("sudo systemctl restart nexus-engine"); err != nil {
+		return o, fmt.Errorf("engine failed to start: %w", err)
+	}
+	// restart returns before the process can crash; confirm both stayed up.
+	RunCommand("sleep 3")
+	for _, svc := range []string{"nexus-node-agent", "nexus-engine"} {
+		if o, err := RunCommand("sudo systemctl is-active " + svc); err != nil {
+			return o, fmt.Errorf("%s is not active after start: %w", svc, err)
+		}
+	}
+	return "nexus-node-agent and nexus-engine running", nil
 }
 
 // SetupMonitoring deploys the host-level observability stack: a loopback
@@ -654,15 +863,23 @@ func SetupMonitoring(port, repoRoot string) (string, error) {
 	}
 
 	dir := "/etc/nexus/monitoring"
+	user := os.Getenv("SUDO_USER")
+	if user == "" {
+		user = os.Getenv("USER")
+	}
 	for _, d := range []string{
 		dir,
 		filepath.Join(dir, "grafana", "provisioning", "datasources"),
 		filepath.Join(dir, "grafana", "provisioning", "dashboards"),
 		filepath.Join(dir, "grafana", "dashboards"),
 	} {
-		if err := os.MkdirAll(d, 0755); err != nil {
+		if _, err := RunCommand("sudo mkdir -p " + d); err != nil {
 			return "", err
 		}
+	}
+	// Later steps write into this tree as the installing user.
+	if _, err := RunCommand(fmt.Sprintf("sudo chown -R %s: %s", user, dir)); err != nil {
+		return "", err
 	}
 
 	copies := map[string]string{
@@ -670,10 +887,15 @@ func SetupMonitoring(port, repoRoot string) (string, error) {
 		"kube-state-metrics.yaml": filepath.Join(dir, "kube-state-metrics.yaml"),
 		"grafana/provisioning/datasources/prometheus.yml": filepath.Join(dir, "grafana", "provisioning", "datasources", "prometheus.yml"),
 		"grafana/provisioning/dashboards/nexus.yml":       filepath.Join(dir, "grafana", "provisioning", "dashboards", "nexus.yml"),
-		"grafana-dashboard.json": filepath.Join(dir, "grafana", "dashboards", "nexus.json"),
+		"grafana-dashboard.json":                          filepath.Join(dir, "grafana", "dashboards", "nexus.json"),
 	}
 	for rel, dst := range copies {
 		if err := copyFile(filepath.Join(src, rel), dst); err != nil {
+			// Grafana provisioning files are optional; Prometheus,
+			// node-exporter and kube-state-metrics work without them.
+			if os.IsNotExist(err) {
+				continue
+			}
 			return "", fmt.Errorf("copy %s: %w", rel, err)
 		}
 	}
@@ -791,7 +1013,7 @@ WantedBy=multi-user.target
 	}
 
 	if _, err := RunCommand("sleep 10 && curl -sf -o /dev/null http://127.0.0.1:9090/-/ready"); err != nil {
-		return "Monitoring containers started, but Prometheus is not ready yet", nil
+		return "", fmt.Errorf("prometheus did not become ready: %w", err)
 	}
 
 	return fmt.Sprintf("Prometheus on :9090 and Grafana on :3000 (admin / %s)", grafanaPass), nil
@@ -964,13 +1186,6 @@ spec:
           port: 53
         - protocol: TCP
           port: 53
-    - to:
-        - podSelector:
-            matchLabels:
-              app: nexus-challenge
-      ports:
-        - protocol: TCP
-        - protocol: UDP
   policyTypes:
     - Ingress
     - Egress
@@ -988,7 +1203,29 @@ spec:
       app: nexus-challenge
       nexus-role: env
   egress:
-    - {}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 10.0.0.0/8
+              - 172.16.0.0/12
+              - 192.168.0.0/16
+              - 169.254.0.0/16
+      ports:
+        - protocol: TCP
+        - protocol: UDP
   policyTypes:
     - Egress
 ---

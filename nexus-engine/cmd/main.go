@@ -36,6 +36,11 @@ func main() {
 	if err != nil {
 		log.Fatalf("config: %v", err)
 	}
+	// Never serve the API unauthenticated by accident: generate and persist a
+	// key when the environment has none (prod mode fails hard if it can't).
+	if err := cfg.EnsureAPIKey(); err != nil {
+		log.Fatalf("api key: %v", err)
+	}
 	log.Printf("mode=%s port=%s registry=%s node_agent=%s",
 		cfg.Mode, cfg.Port, cfg.Registry.URL, cfg.NodeAgent.Addr)
 
@@ -69,6 +74,14 @@ func main() {
 	// ── Registry builder ────────────────────────────────────────────────────
 	builder := registry.NewBuilder(cfg.Registry, cfg.AllowedBuildPaths)
 
+	// ── Telemetry (file-backed JSONL, survives Redis restarts) ───────────────
+	tel, err := telemetry.New("")
+	if err != nil {
+		log.Printf("telemetry disabled: %v", err)
+		tel = nil
+	}
+	defer tel.Close()
+
 	// ── Controller ──────────────────────────────────────────────────────────
 	ctrl := controller.New(
 		store,
@@ -77,16 +90,9 @@ func main() {
 		cfg.Reconciler.Interval,
 		cfg.Reconciler.MaxWorkers,
 		cfg.Reconciler.RetryBackoff,
+		tel,
 	)
 	ctrl.Start()
-
-	// ── Telemetry (file-backed JSONL, survives Redis restarts) ───────────────
-	tel, err := telemetry.New("")
-	if err != nil {
-		log.Printf("telemetry disabled: %v", err)
-		tel = nil
-	}
-	defer tel.Close()
 
 	vpnCtx, vpnCancel := context.WithCancel(context.Background())
 	defer vpnCancel()

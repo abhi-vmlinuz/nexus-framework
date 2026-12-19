@@ -1,18 +1,18 @@
 # Auto state (machine-written; do not edit)
 - host: fedora
-- time: 2026-12-14T02:48:31Z
-- branch: main
-- head: 702457e docs: document shared git hooks setup
+- time: 2026-12-19T08:08:00Z
+- branch: event-prep-fixes
+- head: fe908d6 feat(telemetry): self-describing export bundle
 ## Changed files (staged or unstaged)
-M  .gitignore
+M  .continuity/PROGRESS.md
 ?? docs/nexus-telemetry-plan.md
 ?? docs/nexus-telemetry-plan.tex
 ## Recent commits
-702457e docs: document shared git hooks setup
-11e6d10 docs(continuity): nmap-capped image rebuilt and rolled out on nexus-vm
-bd551d4 docs(continuity): /22 per node is not supported by this k3s version
-11fccdb fix(attackbox): strip nmap file capabilities in the slim image
-2666543 fix(security): make egress the isolation gate and clean up user policies
-72daff1 chore(continuity): engine and prod network policies deployed on nexus-vm
-7a612d8 docs(continuity): record nexus-vm as the current deployment host (D-032)
-d153754 feat(security): per-user network policy for AttackBox isolation
+fe908d6 feat(telemetry): self-describing export bundle
+2c47037 feat(engine): record why a session pod failed in the event log
+cc2c713 fix: hardlink-safe binary installs, API key env override, CNI in setup.sh
+b166bb2 docs(continuity): retest checklist for the patch round
+e9ee8d9 feat: headless installer mode, build-context staging, binary URL override
+93e7202 fix(installer): prepare CNI plugins and BuildKit, harden repo-root detection
+cae0ac6 fix(engine): clean up failed spawns instead of leaking them for 3 hours
+ad66061 docs(continuity): record load test results and wrap-up state

@@ -24,17 +24,17 @@ type Model struct {
 	Quitting    bool
 
 	// Configuration state
-	Mode            string // dev/prod
-	RedisBackend    string // nerdctl/host
-	RegistryType    string // local/dockerhub/ghcr/ecr/custom
-	RegistryURL     string
-	RegistryUser    string
-	RegistryPass    string
-	EnginePort      string
-	AgentPort       string
-	RegistryPort    string
-	K8sNamespace    string
-	RedisURL        string
+	Mode         string // dev/prod
+	RedisBackend string // nerdctl/host
+	RegistryType string // local/dockerhub/ghcr/ecr/custom
+	RegistryURL  string
+	RegistryUser string
+	RegistryPass string
+	EnginePort   string
+	AgentPort    string
+	RegistryPort string
+	K8sNamespace string
+	RedisURL     string
 
 	// UI components
 	Cursor      int
@@ -63,6 +63,7 @@ func NewModel() Model {
 		EnginePort:   "8081",
 		AgentPort:    "50051",
 		RegistryPort: "5000",
+		RegistryURL:  "localhost:5000",
 		K8sNamespace: "nexus-challenges",
 		RedisURL:     "redis://127.0.0.1:6379",
 		Spinner:      s,

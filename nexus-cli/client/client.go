@@ -30,6 +30,18 @@ func New(engineURL, apiKey string) *Client {
 	}
 }
 
+// Configure re-points the client once the CLI config has been loaded.
+// Challenge/session subcommands capture their client at construction time,
+// before PersistentPreRunE knows the engine URL and API key.
+func (c *Client) Configure(engineURL, apiKey string) {
+	if engineURL != "" {
+		c.baseURL = engineURL
+	}
+	if apiKey != "" {
+		c.apiKey = apiKey
+	}
+}
+
 // setAuth sets the Authorization header on a request if an API key is configured.
 func (c *Client) setAuth(req *http.Request) {
 	if c.apiKey != "" {

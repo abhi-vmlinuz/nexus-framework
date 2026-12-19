@@ -23,12 +23,12 @@ type composeService struct {
 		Context    string `yaml:"context"`
 		Dockerfile string `yaml:"dockerfile"`
 	} `yaml:"build"`
-	Image       string            `yaml:"image"`
-	Ports       []string          `yaml:"ports"`
-	Expose      []string          `yaml:"expose"`
-	Environment yaml.Node         `yaml:"environment"`
-	Deploy      *composeDeploy    `yaml:"deploy,omitempty"`
-	HealthCheck *composeHealth    `yaml:"healthcheck,omitempty"`
+	Image       string         `yaml:"image"`
+	Ports       []string       `yaml:"ports"`
+	Expose      []string       `yaml:"expose"`
+	Environment yaml.Node      `yaml:"environment"`
+	Deploy      *composeDeploy `yaml:"deploy,omitempty"`
+	HealthCheck *composeHealth `yaml:"healthcheck,omitempty"`
 }
 
 type composeDeploy struct {
@@ -57,12 +57,12 @@ type ParseComposeResult struct {
 
 // ComposeBuildResult captures the overall build outcome for a compose challenge.
 type ComposeBuildResult struct {
-	Status     string                 `json:"status"` // success | partial_failure | full_failure
-	StartedAt  time.Time              `json:"started_at"`
-	CompletedAt time.Time             `json:"completed_at"`
-	DurationMs int64                  `json:"duration_ms"`
-	Containers []ContainerBuildResult `json:"containers"`
-	Tooling    ToolingInfo            `json:"tooling"`
+	Status      string                 `json:"status"` // success | partial_failure | full_failure
+	StartedAt   time.Time              `json:"started_at"`
+	CompletedAt time.Time              `json:"completed_at"`
+	DurationMs  int64                  `json:"duration_ms"`
+	Containers  []ContainerBuildResult `json:"containers"`
+	Tooling     ToolingInfo            `json:"tooling"`
 }
 
 // ParseAndBuild reads a docker-compose.yml, builds any local service images

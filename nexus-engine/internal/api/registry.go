@@ -40,7 +40,7 @@ func (h *adminHandler) GetRegistryImages(c *gin.Context) {
 	}
 
 	// For external registries, we don't want to attempt a raw catalog pull
-	// as it's often restricted or too large. 
+	// as it's often restricted or too large.
 	if regType != "none" && regType != "" && !strings.Contains(regURL, "localhost") && !strings.Contains(regURL, "127.0.0.1") {
 		c.JSON(http.StatusOK, gin.H{
 			"registry_type": regType,
@@ -62,7 +62,7 @@ func (h *adminHandler) GetRegistryImages(c *gin.Context) {
 	client := &http.Client{Timeout: 5 * time.Second}
 	url := fmt.Sprintf("%s://%s/v2/_catalog", protocol, regURL)
 	req, _ := http.NewRequest("GET", url, nil)
-	
+
 	// Add Basic Auth if configured (for local authenticated registries)
 	if h.d.Cfg.Registry.Username != "" && h.d.Cfg.Registry.Password != "" {
 		req.SetBasicAuth(h.d.Cfg.Registry.Username, h.d.Cfg.Registry.Password)
@@ -108,7 +108,7 @@ func (h *adminHandler) GetRegistryImages(c *gin.Context) {
 		if h.d.Cfg.Registry.Username != "" && h.d.Cfg.Registry.Password != "" {
 			tagReq.SetBasicAuth(h.d.Cfg.Registry.Username, h.d.Cfg.Registry.Password)
 		}
-		
+
 		tagResp, err := client.Do(tagReq)
 		if err == nil {
 			var tags struct {
@@ -116,11 +116,11 @@ func (h *adminHandler) GetRegistryImages(c *gin.Context) {
 			}
 			json.NewDecoder(tagResp.Body).Decode(&tags)
 			tagResp.Body.Close()
-			
+
 			images = append(images, RegistryImageInfo{
 				Name:      repo,
 				Tags:      tags.Tags,
-				SizeMB:    0, // Placeholder
+				SizeMB:    0,                               // Placeholder
 				CreatedAt: time.Now().Add(-24 * time.Hour), // Placeholder
 			})
 		}

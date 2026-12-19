@@ -174,3 +174,62 @@ Append-only. Newest at the bottom. Don't edit old entries; supersede them with a
 - Why: Kali ships nmap with file capabilities (`cap_net_bind_service,cap_net_admin,cap_net_raw=eip`). The pod drops ALL and keeps only NET_RAW, and Linux refuses to execve a file whose file capabilities are not all in the bounding set - `nmap` failed with "Operation not permitted" even though raw sockets worked. The shell already runs as root with NET_RAW, so the file capabilities add nothing.
 - Alternatives rejected: adding NET_ADMIN/NET_BIND_SERVICE to env pods (widens privileges for no functional gain).
 - Note: other tools (binwalk, exiftool, ...) are unaffected - they carry no file capabilities - but they must be installed in the image to exist at all.
+
+
+## D-035: The installer is hardened to match setup.sh and fail loudly
+
+- Date: 2026-12-14
+- Finding: an installer run on the VM left real gaps behind: k3s installed without sudo and with no wait for the API or node Ready; the containerd socket perms reverted on every k3s restart; the local registry had no data volume and no `/etc/rancher/k3s/registries.yaml`, so containerd would try HTTPS against a plain-HTTP registry; Redis bound to all interfaces; mTLS certs were regenerated on every run, the server cert had no `IP:127.0.0.1` SAN (the engine dials localhost) and the client cert had no clientAuth EKU; the node agent lacked `CAP_NET_RAW`; the prod network policy allowed env pods all egress (regressing D-030/D-033); `engine.env` was rewritten with a rotated API key on every re-install run as a non-root user; the install log was world-readable and contained registry passwords.
+- Chose: fix each of these in the installer, including idempotent mTLS that keeps an existing CA, a loopback-only Redis with a PING wait, a running-only registry check with a data volume, and preserving `engine.env` keys the installer does not manage (e.g. `NEXUS_WG_ENDPOINT`).
+- Because: the installer is what runs on the actual event nodes, and every one of these failures is silent or only shows up hours later; the TUI hides it until the end.
+- Trade-off: the installer still has no unit tests (it is mostly shell orchestration); the gate is `go build ./...`, `go vet ./...` and a re-run on the VM.
+- Revisit if: setup.sh and the installer drift again - they must stay at parity, or one of the two should be deleted.
+
+## D-036: AttackBox egress excludes every private range, and grants survive until revoked
+
+- Date: 2026-12-14
+- Finding: the isolation matrix on `nexus-vm` showed an AttackBox reaching the k3s API at `10.43.0.1:443` even though `nexus-env-internet` excluded `10.43.0.0/16`. A Service IP is DNAT-ed by kube-proxy to the node's real address (`192.168.122.125:6443`), and egress policy is evaluated after that, so excluding only the k3s subnets left the node reachable.
+- Also found: an ipset entry for a dead pod survived a terminate while the node agent was down; a reused pod IP would then be reachable from the previous user's box.
+- Chose: exclude `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16` and `169.254.0.0/16` in the env-pod egress rule (public internet only), and keep a grant record until `RevokePodAccess` succeeds. The controller retries/prunes grants whose session record or pod is gone, at startup and every 5 minutes.
+- Over: excluding only the k3s subnets, and deleting the grant unconditionally.
+- Because: policies must be written against the post-DNAT destination, and retrying is the only way to heal an ipset entry once the agent was unreachable at revoke time.
+- Verified on `nexus-vm`: `10.43.0.1:443` and `192.168.122.125:6443` are now BLOCKED from an AttackBox while `example.com` still returns 200; a grant left by an agent-down terminate was pruned on engine restart and its ipset entry disappeared.
+- Trade-off: a grant record can persist while the agent is down (intended retry state). The frozen nodeagent proto has no ipset-listing RPC, so an entry with no grant record cannot be reconciled by the engine.
+- Revisit if: the nodeagent proto gains a listing/prune RPC.
+
+## D-037: The engine generates and persists an API key instead of running open
+
+- Date: 2026-12-14
+- Finding: on `nexus-vm` `NEXUS_API_KEY` was empty in both `engine.env` and the rlabz `.env`, so `RequireAPIKey` disabled auth and `/api/v1/admin/*` answered 200 without any header - on a port bound to `0.0.0.0:8081`. Anyone on the LAN could spawn or kill sessions and read VPN private keys from `/vpn/config`.
+- Chose: `config.EnsureAPIKey()` runs at engine startup. A missing key is generated (32 random bytes, hex) and written back to `ConfigPath` (`/etc/nexus/engine.env`), preserving every other line in the file. In prod mode, failing to persist the key is fatal; in dev it warns and keeps auth disabled.
+- Over: leaving it to the installer and setup.sh (both already generate one, and the VM still ended up with an empty value), and over failing closed on a missing key (an install with no writable config would be unbootable).
+- Because: the safe state has to be the default at the process that serves the API, not a convention two scripts have to remember.
+- Trade-off: the engine writes to its own config file at startup (a side effect in a component that used to be read-only); a key rotation requires restarting the engine and every client (rlabz backend, Prometheus api-key file, CLI config).
+- Verified on `nexus-vm`: key generated and persisted (64 chars, one line), no auth 401, wrong key 401, real key 200; rlabz backend and Prometheus updated with the same key (backend 200 with it, 401 without; all scrape targets up).
+- Revisit if: keys move to a proper secret store or per-client tokens.
+## D-038: setup.sh works when only deploy/ is shipped to a node
+
+- Date: 2026-12-17
+- Finding: deploying to the 4-node k3s cluster from a copied `deploy/` directory (no source checkout beside it) crashed three ways: `REPO_ROOT` was read by the build phase before Phase 7 defined it (`unbound variable` under `set -u`); apt has no `rust` package on Ubuntu (`E: Unable to locate package rust`, the package is `rustc`); and the build phase unconditionally ran go/cargo builds in source dirs that do not exist on the node.
+- Chose: hoist `SCRIPT_DIR`/`REPO_ROOT` to the top of setup.sh, map `rust` to `rustc` for apt in `resolve_pkg`, and gate each build on its source dir existing so it falls through to the already-in-PATH install path.
+- Because: setup.sh is the provisioning path for every install and must work when only `deploy/` is shipped to the node; binaries already installed by the installer take priority over rebuilding.
+- Trade-off: standalone runs no longer rebuild binaries from source (intended); runs from a full checkout behave as before.
+- Revisit if: deploy/ and the repo layout diverge further, or the installer fully replaces setup.sh.
+
+## D-039: setup.sh installs the CNI plugins after nerdctl
+
+- Date: 2026-12-19
+- Finding: nerdctl's default bridge network needs the full containernetworking plugin set in /opt/cni/bin; k3s ships only bridge/firewall/host-local/loopback/portmap (no tuning), so the first `nerdctl run` died with `needs CNI plugin "bridge" (then "tuning")`.
+- Chose: install the pinned containernetworking plugins (v1.10.0) into /opt/cni/bin right after the nerdctl phase when bridge or tuning is missing, mirroring what the installer now does.
+- Because: setup.sh is a provisioning path and must leave the host able to run containers, not just k3s.
+- Trade-off: one extra ~30 MB download from GitHub at install time.
+- Revisit if: nerdctl starts shipping a CNI setup step of its own.
+
+## D-040: Peak concurrency is a recording rule over the active-sessions gauge
+
+- Date: 2026-12-19
+- Finding: rules.yaml had spawn latency, VPN pool and repair rules but nothing for peak concurrency, which the event report needs.
+- Chose: `nexus:peak_concurrency:max = max_over_time(nexus_active_sessions[1h])`, added next to the existing nexus_recording group.
+- Because: the gauge already exists in the engine metrics; no new scrape target is needed.
+- Trade-off: it is the max over a rolling hour, so the event-wide peak is the max of this series over the event window (the export script does that).
+- Revisit if: per-session series arrive (T2) and an exact concurrent count can be computed instead.

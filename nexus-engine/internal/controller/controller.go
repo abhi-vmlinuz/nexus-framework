@@ -25,6 +25,7 @@ import (
 	"github.com/abhi-vmlinuz/nexus-framework/nexus-engine/internal/k8s"
 	"github.com/abhi-vmlinuz/nexus-framework/nexus-engine/internal/nodeagent"
 	"github.com/abhi-vmlinuz/nexus-framework/nexus-engine/internal/state"
+	"github.com/abhi-vmlinuz/nexus-framework/nexus-engine/internal/telemetry"
 )
 
 // ─── Metrics ──────────────────────────────────────────────────────────────────
@@ -56,10 +57,10 @@ var (
 // ─── Controller ───────────────────────────────────────────────────────────────
 
 const (
-	defaultInterval  = 15 * time.Second
-	defaultWorkers   = 5
-	defaultBackoff   = 5 * time.Second
-	maxBackoff       = 2 * time.Minute
+	defaultInterval = 15 * time.Second
+	defaultWorkers  = 5
+	defaultBackoff  = 5 * time.Second
+	maxBackoff      = 2 * time.Minute
 )
 
 // reconcileJob is a unit of work for the worker pool.
@@ -85,6 +86,7 @@ type Controller struct {
 	interval  time.Duration
 	workers   int
 	backoff   time.Duration
+	telemetry *telemetry.Logger // may be nil
 
 	jobs     chan reconcileJob
 	mu       sync.Mutex
@@ -101,6 +103,7 @@ func New(
 	interval time.Duration,
 	workers int,
 	backoff time.Duration,
+	tel *telemetry.Logger,
 ) *Controller {
 	if interval <= 0 {
 		interval = defaultInterval
@@ -112,15 +115,16 @@ func New(
 		backoff = defaultBackoff
 	}
 	return &Controller{
-		store:    store,
-		k8s:      k8sClient,
-		agent:    agentClient,
-		interval: interval,
-		workers:  workers,
-		backoff:  backoff,
-		jobs:     make(chan reconcileJob, workers*64),
-		queued:   make(map[string]bool),
-		inFlight: make(map[string]bool),
+		store:     store,
+		k8s:       k8sClient,
+		agent:     agentClient,
+		interval:  interval,
+		workers:   workers,
+		backoff:   backoff,
+		telemetry: tel,
+		jobs:      make(chan reconcileJob, workers*64),
+		queued:    make(map[string]bool),
+		inFlight:  make(map[string]bool),
 	}
 }
 
@@ -140,6 +144,7 @@ func (c *Controller) Start() {
 	go c.bootstrapLoop()
 	go c.periodicLoop()
 	go c.cleanupLoop()
+	go c.pruneGrants() // also prune on start, not just every 5 minutes
 
 	log.Printf("🔁 Controller started | interval=%s workers=%d backoff=%s",
 		c.interval, c.workers, c.backoff)
@@ -263,12 +268,51 @@ func (c *Controller) cleanupLoop() {
 	for range ticker.C {
 		deleted, err := c.k8s.CleanupOrphanedPods()
 		if err != nil {
-				log.Printf("[WARN] cleanup loop error: %v", err)
-				continue
-			}
-			if deleted > 0 {
-				log.Printf("[INFO] Cleanup removed %d orphaned pods", deleted)
-			}
+			log.Printf("[WARN] cleanup loop error: %v", err)
+			continue
+		}
+		if deleted > 0 {
+			log.Printf("[INFO] Cleanup removed %d orphaned pods", deleted)
+		}
+		c.pruneGrants()
+	}
+}
+
+// pruneGrants retries revokes for grant records whose pod is gone. An ipset
+// entry outlives its pod when the node agent was unreachable at termination,
+// and a reused pod IP would then be reachable from the previous user's box.
+func (c *Controller) pruneGrants() {
+	if c.agent == nil {
+		return
+	}
+	grants, err := c.store.ListGrants()
+	if err != nil {
+		log.Printf("[WARN] prune grants: list: %v", err)
+		return
+	}
+	for _, g := range grants {
+		// Live only if the session record still exists AND its pod is not
+		// already terminal. A terminating pod whose session is gone must be
+		// pruned; its access is no longer legitimate.
+		_, sessErr := c.store.GetSession(g.SessionID)
+		podStatus, _, podErr := c.k8s.GetPodStatus(g.SessionID)
+		live := sessErr == nil && podErr == nil &&
+			podStatus != "not_found" && podStatus != "Failed" && podStatus != "Succeeded"
+		if live {
+			continue
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		err = c.agent.RevokePodAccess(ctx, g.UserID, g.PodIP)
+		cancel()
+		if err != nil {
+			log.Printf("[WARN] prune grants: revoke %s: %v", g.PodIP, err)
+			continue
+		}
+		if err := c.store.DeleteGrant(g.PodIP); err != nil {
+			log.Printf("[WARN] prune grants: delete %s: %v", g.PodIP, err)
+			continue
+		}
+		log.Printf("[INFO] pruned stale grant for pod %s (user %s)", g.PodIP, g.UserID)
 	}
 }
 
@@ -317,7 +361,7 @@ func (c *Controller) reconcileSession(job reconcileJob) error {
 
 // reconcileRunning checks that a running session's pod and network grants are healthy.
 func (c *Controller) reconcileRunning(sess state.Session) error {
-	podStatus, err := c.k8s.GetPodStatus(sess.ID)
+	podStatus, podReason, err := c.k8s.GetPodStatus(sess.ID)
 	if err != nil {
 		return fmt.Errorf("get pod status: %w", err)
 	}
@@ -332,7 +376,22 @@ func (c *Controller) reconcileRunning(sess state.Session) error {
 	}
 
 	if podStatus == "not_found" || podStatus == "Failed" || podStatus == "Succeeded" {
-		log.Printf("[WARN] session %s pod missing or crashed (status=%s), marking failed", sess.ID, podStatus)
+		detail := podStatus
+		if podReason != "" {
+			detail = podStatus + ": " + podReason
+		}
+		log.Printf("[WARN] session %s pod missing or crashed (status=%s), marking failed", sess.ID, detail)
+		if c.telemetry != nil {
+			c.telemetry.Append(telemetry.Event{
+				Type:        string(telemetry.SessionFailed),
+				SessionType: string(sess.Role),
+				UserID:      sess.UserID,
+				SessionID:   sess.ID,
+				ChallengeID: sess.ChallengeID,
+				Status:      "failed",
+				Detail:      detail,
+			})
+		}
 		sess.Status = "failed"
 		c.store.UpdateSession(sess)
 		metricRepairsTotal.Inc()
@@ -366,11 +425,13 @@ func (c *Controller) reconcileRunning(sess state.Session) error {
 
 // reconcileTerminal cleans up pods and revokes network grants for terminal sessions.
 func (c *Controller) reconcileTerminal(sess state.Session) error {
+	revoked := true
 	if c.agent != nil && sess.PodIP != "" {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 
 		if err := c.agent.RevokePodAccess(ctx, sess.UserID, sess.PodIP); err != nil {
+			revoked = false
 			if !isMissingClientErr(err) {
 				metricRPCErrors.Inc()
 				log.Printf("[WARN] reconcile RevokePodAccess: %v", err)
@@ -384,7 +445,16 @@ func (c *Controller) reconcileTerminal(sess state.Session) error {
 				}
 			}
 		}
-		c.store.DeleteGrant(sess.PodIP)
+	}
+
+	// Keep the grant when the revoke failed: pruneGrants retries it once the
+	// agent is back, and dropping it now would leave the ipset entry forever.
+	if sess.PodIP != "" {
+		if revoked {
+			c.store.DeleteGrant(sess.PodIP)
+		} else {
+			log.Printf("[INFO] keeping grant for pod %s: revoke failed, will retry", sess.PodIP)
+		}
 	}
 
 	// Best-effort pod deletion (may already be gone).

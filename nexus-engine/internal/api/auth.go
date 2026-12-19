@@ -4,8 +4,8 @@ import (
 	"crypto/subtle"
 	"strings"
 
-	"github.com/gin-gonic/gin"
 	"github.com/abhi-vmlinuz/nexus-framework/nexus-engine/internal/config"
+	"github.com/gin-gonic/gin"
 )
 
 // RequireAPIKey returns gin middleware that enforces API key authentication.

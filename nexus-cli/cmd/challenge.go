@@ -3,6 +3,7 @@ package cmd
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -12,6 +13,65 @@ import (
 	"github.com/abhi-vmlinuz/nexus-framework/nexus-cli/client"
 	"github.com/spf13/cobra"
 )
+
+// stageBuildContext returns a path the engine is allowed to build from.
+// The engine validates build paths against NEXUS_ALLOWED_BUILD_PATHS
+// (default /opt/nexus/challenges and /tmp); anything else is copied into
+// /tmp so `register` works from a home directory checkout too.
+func stageBuildContext(path, name string) (string, error) {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return "", err
+	}
+	for _, prefix := range []string{"/tmp", "/opt/nexus/challenges"} {
+		if abs == prefix || strings.HasPrefix(abs, prefix+string(filepath.Separator)) {
+			return abs, nil
+		}
+	}
+	safe := strings.Map(func(r rune) rune {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_' || r == '.' {
+			return r
+		}
+		return '-'
+	}, name)
+	dest := filepath.Join(os.TempDir(), "nexus-build-"+safe)
+	if err := os.RemoveAll(dest); err != nil {
+		return "", err
+	}
+	srcDir := filepath.Dir(abs)
+	err = filepath.Walk(srcDir, func(p string, info os.FileInfo, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(srcDir, p)
+		if err != nil {
+			return err
+		}
+		target := filepath.Join(dest, rel)
+		if info.IsDir() {
+			return os.MkdirAll(target, info.Mode())
+		}
+		in, err := os.Open(p)
+		if err != nil {
+			return err
+		}
+		defer in.Close()
+		out, err := os.OpenFile(target, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, info.Mode())
+		if err != nil {
+			return err
+		}
+		defer out.Close()
+		if _, err := io.Copy(out, in); err != nil {
+			return err
+		}
+		return nil
+	})
+	if err != nil {
+		return "", err
+	}
+	fmt.Printf("Staged build context in %s (the engine only builds from /tmp or /opt/nexus/challenges)\n", dest)
+	return filepath.Join(dest, filepath.Base(abs)), nil
+}
 
 func newChallengeCmd(c *client.Client) *cobra.Command {
 	cmd := &cobra.Command{
@@ -66,6 +126,10 @@ func newChallengeRegisterCmd(c *client.Client) *cobra.Command {
 				if _, err := os.Stat(absCompose); os.IsNotExist(err) {
 					return fmt.Errorf("compose file not found: %s", absCompose)
 				}
+				absCompose, err = stageBuildContext(absCompose, name)
+				if err != nil {
+					return fmt.Errorf("cannot stage build context: %w", err)
+				}
 				fmt.Printf("Registering multi-container challenge %q...\n", name)
 				fmt.Println("   (Building images on engine, this may take a minute)")
 				req = client.RegisterChallengeRequest{
@@ -87,6 +151,10 @@ func newChallengeRegisterCmd(c *client.Client) *cobra.Command {
 				}
 				if _, err := os.Stat(absDockerfile); os.IsNotExist(err) {
 					return fmt.Errorf("dockerfile not found: %s", absDockerfile)
+				}
+				absDockerfile, err = stageBuildContext(absDockerfile, name)
+				if err != nil {
+					return fmt.Errorf("cannot stage build context: %w", err)
 				}
 				fmt.Printf("Building image for challenge %q from %s\n", name, absDockerfile)
 				fmt.Println("   This may take a minute…")
