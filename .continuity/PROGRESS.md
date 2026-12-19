@@ -4,6 +4,8 @@ _Rewrite this file each session. Don't let it grow forever._
 
 ## Last known state
 
+- 2026-12-19 (telemetry bundle): scripts/export-bundle.py assembles a self-describing evidence bundle (raw events + CSV, Prometheus aggregate CSVs, report PDF/CSV, hashed manifest.json); testable offline with sample events and a stub Prometheus, verified. Pod-hours-by-challenge stays a placeholder until T2 per-pod series exist; Grafana PNGs are manual exports.
+
 - 2026-12-19 (telemetry): pod failure reasons now flow from Kubernetes into the event log - GetPodStatus returns (phase, reason) and the reconciler emits session_failed with the reason (OOMKilled/Evicted/NodeLost/Error) in Detail; the controller takes the telemetry logger. Also added the nexus:peak_concurrency:max recording rule. Rebuild/redeploy pending (nodes unreachable from here); the full engine test suite passes.
 
 - 2026-12-18 (engine): SpawnPod's pod-IP wait loop (90s) ran on k8sCtx()'s 30s context, so the timeout cleanup Delete executed on an expired context and silently failed - a failed env spawn left its pod running until the 3h hard ceiling (the chal-sess-4a27abeb orphan). SpawnPod now uses a 3-minute context and a deletePodBestEffort helper with its own 15s context that logs failures. Rebuild/redeploy pending (nodes unreachable from the current location).
