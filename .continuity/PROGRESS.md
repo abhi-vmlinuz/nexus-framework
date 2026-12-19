@@ -71,7 +71,8 @@ user isolation - both fixed on the VM.
 3. `nexus-installer --non-interactive --mode prod --redis nerdctl --registry local` on a node: the headless mode end to end (ISSUES #1).
 4. Rebuild the CLI, then `nexus challenge register --dockerfile <path under ~>` from node1: it should stage into /tmp/nexus-build-<name> and build (ISSUES #15).
 5. rlabz-ctf: rebuild the backend container, double-click Start Instance: exactly ONE session (I-001). `npm run build` the frontend, then browser-check copy button on http, Ctrl+Shift+V paste, original artifact filename (I-003/4/5; the startup migration renames plans.png).
-6. Merge PR https://github.com/abhi-vmlinuz/nexus-framework/pull/2 once the above passes.
+6. Telemetry remainder (paused 2026-12-19 until all nodes are online): T2 cAdvisor scrape job in deploy/monitoring/prometheus.yml, T3 node-agent /metrics endpoint (host stats + WireGuard peer rx/tx), T5 summary dashboard panels. The export bundle (scripts/export-bundle.py) and the peak-concurrency rule are already in.
+7. Merge PR https://github.com/abhi-vmlinuz/nexus-framework/pull/2 once the above passes.
 
 ## Next up
 
