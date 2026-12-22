@@ -29,6 +29,7 @@ _Rewrite this file each session. Don't let it grow forever._
 - **The installer binary is gitignored - always rebuild it from source before deploying.** A stale local binary caused a day of confusing failures (ISSUES #11).
 - `deploy/setup.sh` and the TUI installer must stay at parity (D-035, D-038, D-039).
 - The Euphoria report template is at `~/Rajagiri/EUPHORIA/report` (`euphoria-report.tex`, `event-data.tex`, `dump-event-data.py`); the location is also stored in the memory MCP. `texlive-rsfs` is installed on the laptop.
+- **Packaging (later, with ship)**: when ship packages Nexus into deb/rpm, the packages put binaries in /usr/bin/<name>. The systemd units owned by nexus-installer (SetupServices in nexus-installer/internal/installer.go) currently hardcode ExecStart=/usr/local/bin/nexus-engine and /usr/local/bin/nexus-node-agent - they MUST point at the canonical packaged path (/usr/bin/...) or the service runs the stale loose copy. Decide the canonical path before enabling [package].formats in ship.toml. Also: ship only packages binaries + discovered completions/man (no systemd units, no config, no maintainer scripts, minisign signing only), and prerelease versions like 0.1.3-beta are not valid deb/rpm versions yet - package stable releases only.
 - Node notes: `~/nexus-private/setup-nodes/setup.md`; event docs: `docs/event-hardware-bringup.md`.
 
 ## Next up
